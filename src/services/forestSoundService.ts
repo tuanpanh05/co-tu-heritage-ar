@@ -1,4 +1,4 @@
-// Dịch vụ Nhạc Nền Chủ Đạo (Vết Mưa Piano Cover & Hòa Tấu Rừng Xanh)
+// Dịch vụ Nhạc Nền Chủ Đạo (Cơ Tu Heritage & Hòa Tấu Rừng Xanh)
 // Mặc định BẬT (Auto-ON) ngay khi vào trang web
 
 type Listener = (isEnabled: boolean, isActuallyPlaying: boolean, trackIndex: number) => void;
@@ -12,10 +12,10 @@ export interface BgTrack {
 
 export const BG_MUSIC_TRACKS: BgTrack[] = [
   {
-    id: 'vet-mua-piano',
-    titleVi: 'Vết Mưa — Piano Cover (Nhạc nền chủ đạo)',
-    titleEn: 'Vết Mưa — Soothing Piano Cover (Main Theme)',
-    src: '/audio/vet-mua-piano.mp3'
+    id: 'main-bg-music',
+    titleVi: 'Nhạc nền chủ đạo — Cơ Tu Heritage',
+    titleEn: 'Main Background Theme — Cơ Tu Heritage',
+    src: '/audio/bg-music.mp3'
   },
   {
     id: 'forest-trees',
