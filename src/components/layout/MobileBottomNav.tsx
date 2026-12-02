@@ -15,7 +15,7 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { feedbackService } from '../../services/feedbackService';
+import { reviewService } from '../../services/reviewService';
 import { forestSoundService, BG_MUSIC_TRACKS } from '../../services/forestSoundService';
 import { openSpotlightTour } from '../common/SpotlightTour';
 
@@ -28,17 +28,31 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 }) => {
   const location = useLocation();
   const { lang, setLang, t } = useLanguage();
-  const [commentCount, setCommentCount] = useState<number>(() => feedbackService.getAll().length);
+  const [commentCount, setCommentCount] = useState<number>(
+    () => reviewService.getCachedApprovedReviews().length
+  );
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [forestSoundOn, setForestSoundOn] = useState(true);
   const [trackIdx, setTrackIdx] = useState(0);
 
   useEffect(() => {
+    let mounted = true;
+    reviewService.getApprovedReviews().then((list) => {
+      if (mounted) setCommentCount(list.length);
+    }).catch(() => {});
+
     const handleUpdate = () => {
-      setCommentCount(feedbackService.getAll().length);
+      reviewService.getApprovedReviews().then((list) => {
+        if (mounted) setCommentCount(list.length);
+      }).catch(() => {
+        if (mounted) setCommentCount(reviewService.getCachedApprovedReviews().length);
+      });
     };
     window.addEventListener('cotu_feedback_updated', handleUpdate);
-    return () => window.removeEventListener('cotu_feedback_updated', handleUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('cotu_feedback_updated', handleUpdate);
+    };
   }, []);
 
   useEffect(() => {

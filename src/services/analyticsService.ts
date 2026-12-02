@@ -33,116 +33,10 @@ export interface AnalyticsState {
   history: AnalyticsLogEntry[];
 }
 
-const STORAGE_KEY = 'cotu_heritage_analytics_v2';
+const STORAGE_KEY = 'cotu_heritage_analytics_v3';
 const SESSION_KEY = 'cotu_heritage_session_counted';
 const CLOUD_NAMESPACE = 'cotu-heritage-ar-v1';
 const MAX_HISTORY_ITEMS = 120;
-
-// Số liệu nền từ đợt chạy thử nghiệm thực tế tại Tây Giang (cộng dồn trực tiếp với thao tác thật)
-const PILOT_BASELINE = {
-  totalPageViews: 342,
-  globalVisitorsSync: 128,
-  artifactViews: {
-    'guol-communal-house': 96,
-    'ktu-traditional-drum': 68,
-    'tkoor-sacred-pillar': 54,
-    'bahieng-woven-basket': 47,
-    'trot-two-string-fiddle': 39,
-    'chieng-gong-instrument': 42,
-    'ao-nam-cotu': 38,
-    'ao-nu-cotu': 45,
-    'tuong-te-te-cotu': 36
-  } as Record<string, number>,
-  eventCounts: {
-    page_view: 342,
-    artifact_view: 304,
-    ar_launch: 118,
-    audio_play: 164,
-    vocab_lookup: 215,
-    vocab_save: 89,
-    quiz_complete: 62
-  } as Record<AnalyticsEventType, number>,
-  quizAttempts: 62,
-  quizTotalScorePercent: 5208 // ~84% trung bình
-};
-
-const createSeedHistory = (): AnalyticsLogEntry[] => {
-  const now = Date.now();
-  const min = 60 * 1000;
-  return [
-    {
-      id: 'seed_1',
-      type: 'ar_launch',
-      timestamp: new Date(now - 4 * min).toISOString(),
-      path: '/artifacts/guol-communal-house',
-      artifactSlug: 'guol-communal-house',
-      titleVi: 'Kích hoạt AR: Nhà Gươl Truyền Thống',
-      titleEn: 'Launched WebAR: Gươl Communal House',
-      detailVi: 'Quét mã QR từ điện thoại · Mở mô hình AR trong lớp học',
-      detailEn: 'Scanned QR on mobile · Placed 3D model in classroom',
-      device: 'mobile'
-    },
-    {
-      id: 'seed_2',
-      type: 'vocab_lookup',
-      timestamp: new Date(now - 9 * min).toISOString(),
-      path: '/artifacts/guol-communal-house',
-      artifactSlug: 'guol-communal-house',
-      titleVi: 'Tra cứu thuật ngữ "Communal House"',
-      titleEn: 'Looked up term "Communal House"',
-      detailVi: 'Nghĩa: Nhà sinh hoạt cộng đồng (Nhà Gươl)',
-      detailEn: 'Meaning: Traditional village communal house',
-      device: 'mobile'
-    },
-    {
-      id: 'seed_3',
-      type: 'audio_play',
-      timestamp: new Date(now - 15 * min).toISOString(),
-      path: '/artifacts/ktu-traditional-drum',
-      artifactSlug: 'ktu-traditional-drum',
-      titleVi: 'Nghe thuyết minh (English) · Trống K’tu Truyền Thống',
-      titleEn: 'Played Audio Guide (English) · Traditional K’tu Drum',
-      detailVi: 'Bản thuyết minh âm thanh song ngữ',
-      detailEn: 'Bilingual audio narration',
-      device: 'desktop'
-    },
-    {
-      id: 'seed_4',
-      type: 'quiz_complete',
-      timestamp: new Date(now - 23 * min).toISOString(),
-      path: '/learn',
-      titleVi: 'Hoàn thành Đố vui Di sản: 5/5 câu (100%)',
-      titleEn: 'Completed Heritage Quiz: 5/5 (100%)',
-      detailVi: 'Kết quả xuất sắc · Đại sứ Văn hóa Tây Giang',
-      detailEn: 'Perfect mastery score',
-      device: 'mobile'
-    },
-    {
-      id: 'seed_5',
-      type: 'artifact_view',
-      timestamp: new Date(now - 31 * min).toISOString(),
-      path: '/artifacts/tkoor-sacred-pillar',
-      artifactSlug: 'tkoor-sacred-pillar',
-      titleVi: 'Khám phá hiện vật: Cột Tế T’kơơr Chạm Khắc',
-      titleEn: 'Explored artifact: Carved T’kơơr Ritual Pillar',
-      detailVi: 'Xoay mô hình 3D 360° & đọc câu chuyện hiện vật',
-      detailEn: 'Rotated 360° 3D model & read cultural story',
-      device: 'desktop'
-    },
-    {
-      id: 'seed_6',
-      type: 'artifact_view',
-      timestamp: new Date(now - 44 * min).toISOString(),
-      path: '/artifacts/bahieng-woven-basket',
-      artifactSlug: 'bahieng-woven-basket',
-      titleVi: 'Khám phá hiện vật: Gùi Ba-hieng Cơ Tu',
-      titleEn: 'Explored artifact: Cơ Tu Ba-hieng Woven Basket',
-      detailVi: 'Tra cứu kỹ thuật đan lát mây rừng Tây Giang',
-      detailEn: 'Explored traditional rattan weaving craft',
-      device: 'mobile'
-    }
-  ];
-};
 
 const detectDevice = (): 'mobile' | 'desktop' => {
   if (typeof navigator === 'undefined') return 'desktop';
@@ -155,17 +49,25 @@ const createInitialState = (): AnalyticsState => {
   const artifacts = artifactService.getAll();
   const artifactViews: Record<string, number> = {};
   artifacts.forEach((a) => {
-    artifactViews[a.slug] = PILOT_BASELINE.artifactViews[a.slug] ?? 30;
+    artifactViews[a.slug] = 0;
   });
 
   return {
-    totalPageViews: PILOT_BASELINE.totalPageViews,
-    globalVisitorsSync: PILOT_BASELINE.globalVisitorsSync,
+    totalPageViews: 0,
+    globalVisitorsSync: 0,
     artifactViews,
-    eventCounts: { ...PILOT_BASELINE.eventCounts },
-    quizAttempts: PILOT_BASELINE.quizAttempts,
-    quizTotalScorePercent: PILOT_BASELINE.quizTotalScorePercent,
-    history: createSeedHistory()
+    eventCounts: {
+      page_view: 0,
+      artifact_view: 0,
+      ar_launch: 0,
+      audio_play: 0,
+      vocab_lookup: 0,
+      vocab_save: 0,
+      quiz_complete: 0
+    },
+    quizAttempts: 0,
+    quizTotalScorePercent: 0,
+    history: []
   };
 };
 
@@ -247,17 +149,14 @@ export const analyticsService = {
     if (cloudCount !== null) {
       sessionStorage.setItem(SESSION_KEY, '1');
       const updated = this.getState();
-      updated.globalVisitorsSync = Math.max(
-        PILOT_BASELINE.globalVisitorsSync + cloudCount,
-        updated.globalVisitorsSync
-      );
+      updated.globalVisitorsSync = Math.max(cloudCount, updated.globalVisitorsSync);
       this.saveState(updated);
       return updated.globalVisitorsSync;
     }
 
     if (!alreadyCounted) {
       sessionStorage.setItem(SESSION_KEY, '1');
-      state.globalVisitorsSync = (state.globalVisitorsSync || PILOT_BASELINE.globalVisitorsSync) + 1;
+      state.globalVisitorsSync = (state.globalVisitorsSync || 0) + 1;
       this.saveState(state);
     }
     return state.globalVisitorsSync;
@@ -288,34 +187,26 @@ export const analyticsService = {
       const updated = this.getState();
 
       if (typeof visitsCloud === 'number') {
-        updated.globalVisitorsSync = Math.max(
-          updated.globalVisitorsSync,
-          PILOT_BASELINE.globalVisitorsSync + visitsCloud
-        );
+        updated.globalVisitorsSync = Math.max(updated.globalVisitorsSync, visitsCloud);
       }
 
       artifacts.forEach((a, idx) => {
         const c = artifactCounts[idx];
-        const baseVal = PILOT_BASELINE.artifactViews[a.slug] ?? 30;
         if (typeof c === 'number') {
-          updated.artifactViews[a.slug] = Math.max(
-            updated.artifactViews[a.slug] || baseVal,
-            baseVal + c
-          );
+          updated.artifactViews[a.slug] = Math.max(updated.artifactViews[a.slug] || 0, c);
         }
       });
 
       eventKeys.forEach((ev, idx) => {
         const c = evCounts[idx];
-        const baseVal = PILOT_BASELINE.eventCounts[ev] ?? 0;
         if (typeof c === 'number') {
-          updated.eventCounts[ev] = Math.max(updated.eventCounts[ev] || baseVal, baseVal + c);
+          updated.eventCounts[ev] = Math.max(updated.eventCounts[ev] || 0, c);
         }
       });
 
       updated.totalPageViews = Math.max(
         updated.totalPageViews,
-        updated.eventCounts.page_view || PILOT_BASELINE.totalPageViews
+        updated.eventCounts.page_view || 0
       );
 
       this.saveState(updated);

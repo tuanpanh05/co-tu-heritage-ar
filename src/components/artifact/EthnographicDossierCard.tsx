@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { EthnographicDossier } from '../../data/academicAnatomyData';
+import { EthnographicDossier } from '../../services/academicProfileService';
 import { useLanguage } from '../../contexts/LanguageContext';
 import {
   FileText,

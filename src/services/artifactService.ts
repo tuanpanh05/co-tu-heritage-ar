@@ -1,48 +1,91 @@
-import { ARTIFACTS_DATA } from '../data/artifactsData';
-import { Artifact, ArtifactCategory } from '../types';
+import { Artifact, ArtifactCategory, VocabularyItem } from '../types';
 import { getSupabase } from '../lib/supabase';
 import { storageService } from './storageService';
+import { categoryService } from './categoryService';
 
-let memoryCache: Artifact[] = [...ARTIFACTS_DATA];
+const ARTIFACT_CACHE_KEY = 'cotu_artifacts_cache_v1';
+
+function readArtifactCache(): Artifact[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ARTIFACT_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed as Artifact[];
+      }
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return [];
+}
+
+function writeArtifactCache(items: Artifact[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ARTIFACT_CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+let memoryCache: Artifact[] = readArtifactCache();
 let isLoadedFromSupabase = false;
+
+const SLUG_ALIAS_GROUPS: string[][] = [
+  ['cotu-traditional-drum', 'ktu-traditional-drum'],
+  ['bahieng-carrying-basket', 'bahieng-woven-basket']
+];
+
+export function getArtifactSlugAliases(slug: string): string[] {
+  for (const group of SLUG_ALIAS_GROUPS) {
+    if (group.includes(slug)) {
+      return [slug, ...group.filter((s) => s !== slug)];
+    }
+  }
+  return [slug];
+}
 
 function mapDbRowToArtifact(row: any): Artifact {
   const categorySlug = (row.artifact_categories?.slug || row.category || 'architecture') as ArtifactCategory;
   const categoryName = {
-    vi: row.artifact_categories?.name_vi || 'Kiến trúc truyền thống',
-    en: row.artifact_categories?.name_en || 'Traditional Architecture'
+    vi: row.artifact_categories?.name_vi || '',
+    en: row.artifact_categories?.name_en || ''
   };
 
-  const thumbnail = storageService.resolveAssetUrl(row.thumbnail_path, 'artifact-images') || row.thumbnail_path;
+  const thumbnail = storageService.resolveAssetUrl(row.thumbnail_path, 'artifact-images') || row.thumbnail_path || '';
   const model3D = row.model_3d_path
     ? storageService.resolveAssetUrl(row.model_3d_path, 'artifact-models')
     : undefined;
 
   let originalImages: string[] = [];
   if (Array.isArray(row.artifact_images) && row.artifact_images.length > 0) {
-    originalImages = row.artifact_images.map((img: any) =>
-      storageService.resolveAssetUrl(img.storage_path, 'artifact-images')
-    );
+    originalImages = [...row.artifact_images]
+      .sort((a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0))
+      .map((img: any) => storageService.resolveAssetUrl(img.storage_path, 'artifact-images'));
   } else if (thumbnail) {
     originalImages = [thumbnail];
   }
 
-  let vocabulary = [];
+  let vocabulary: VocabularyItem[] = [];
   if (Array.isArray(row.artifact_vocabulary) && row.artifact_vocabulary.length > 0) {
-    vocabulary = row.artifact_vocabulary.map((v: any) => ({
-      id: v.id,
-      term: v.word_en,
-      ipa: v.pronunciation || undefined,
-      vietnameseMeaning: v.word_vi,
-      englishDefinition: v.definition_en || undefined,
-      exampleSentence:
-        v.example_en || v.example_vi
-          ? {
-              en: v.example_en || '',
-              vi: v.example_vi || ''
-            }
-          : undefined
-    }));
+    vocabulary = [...row.artifact_vocabulary]
+      .sort((a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0))
+      .map((v: any) => ({
+        id: v.id,
+        term: v.word_en,
+        ipa: v.pronunciation || undefined,
+        vietnameseMeaning: v.word_vi,
+        englishDefinition: v.definition_en || undefined,
+        exampleSentence:
+          v.example_en || v.example_vi
+            ? {
+                en: v.example_en || '',
+                vi: v.example_vi || ''
+              }
+            : undefined
+      }));
   }
 
   return {
@@ -118,23 +161,31 @@ export const artifactService = {
         .eq('is_published', true)
         .order('display_order', { ascending: true });
 
-      if (error || !data || data.length === 0) {
+      if (error || !data) {
         if (error) console.warn('[artifactService] Supabase query notice:', error.message);
         return memoryCache;
       }
 
       const mapped = data.map(mapDbRowToArtifact);
       memoryCache = mapped;
+      writeArtifactCache(mapped);
       isLoadedFromSupabase = true;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cotu_artifacts_updated', { detail: mapped }));
+      }
       return mapped;
     } catch (err) {
-      console.warn('[artifactService] Network fallback triggered:', err);
+      console.warn('[artifactService] Network error:', err);
       return memoryCache;
     }
   },
 
   getBySlug(slug: string): Artifact | undefined {
-    return memoryCache.find((item) => item.slug === slug);
+    const aliases = getArtifactSlugAliases(slug);
+    return (
+      memoryCache.find((item) => item.slug === slug) ||
+      memoryCache.find((item) => aliases.includes(item.slug))
+    );
   },
 
   async fetchBySlug(slug: string): Promise<Artifact | undefined> {
@@ -144,6 +195,7 @@ export const artifactService = {
     }
 
     try {
+      const aliases = getArtifactSlugAliases(slug);
       const { data, error } = await supabase
         .from('artifacts')
         .select(`
@@ -152,20 +204,22 @@ export const artifactService = {
           artifact_images (*),
           artifact_vocabulary (*)
         `)
-        .eq('slug', slug)
-        .single();
+        .in('slug', aliases)
+        .limit(1)
+        .maybeSingle();
 
       if (error || !data) {
         return this.getBySlug(slug);
       }
 
       const item = mapDbRowToArtifact(data);
-      const existingIdx = memoryCache.findIndex((a) => a.slug === slug);
+      const existingIdx = memoryCache.findIndex((a) => a.slug === item.slug);
       if (existingIdx >= 0) {
         memoryCache[existingIdx] = item;
       } else {
         memoryCache.push(item);
       }
+      writeArtifactCache(memoryCache);
       return item;
     } catch {
       return this.getBySlug(slug);
@@ -193,13 +247,11 @@ export const artifactService = {
   },
 
   getCategories(): { id: string; labelVi: string; labelEn: string }[] {
-    return [
-      { id: 'all', labelVi: 'Tất cả hiện vật', labelEn: 'All Artifacts' },
-      { id: 'architecture', labelVi: 'Kiến trúc', labelEn: 'Architecture' },
-      { id: 'musical_instrument', labelVi: 'Nhạc cụ', labelEn: 'Musical Instruments' },
-      { id: 'weaving_craft', labelVi: 'Đan lát thủ công', labelEn: 'Basketry & Weaving' },
-      { id: 'spiritual_sculpture', labelVi: 'Điêu khắc & Tâm linh', labelEn: 'Spiritual Sculptures' }
-    ];
+    return categoryService.getCached().map((c) => ({
+      id: c.slug,
+      labelVi: c.name_vi,
+      labelEn: c.name_en
+    }));
   },
 
   getRelated(currentSlug: string, limit: number = 3): Artifact[] {
@@ -207,7 +259,7 @@ export const artifactService = {
     if (!current) return [];
 
     return memoryCache
-      .filter((item) => item.slug !== currentSlug)
+      .filter((item) => item.slug !== current.slug)
       .sort((a, b) => {
         if (a.category === current.category && b.category !== current.category) return -1;
         if (b.category === current.category && a.category !== current.category) return 1;

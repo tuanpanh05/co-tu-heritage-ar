@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { VoiceShadowingScript } from '../../data/academicAnatomyData';
+import { VoiceShadowingScript } from '../../services/academicProfileService';
 import { speechService } from '../../services/speechService';
 import { analyticsService } from '../../services/analyticsService';
 import { useLanguage } from '../../contexts/LanguageContext';

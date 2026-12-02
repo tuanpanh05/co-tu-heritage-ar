@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { artifactService } from '../services/artifactService';
+import { artifactService, getArtifactSlugAliases } from '../services/artifactService';
 import { vocabularyService } from '../services/vocabularyService';
+import { academicProfileService, ArtifactAcademicProfile } from '../services/academicProfileService';
 import { Artifact, LanguageMode, VocabularyItem } from '../types';
 import { ModelViewer3D } from '../components/ar/ModelViewer3D';
 import { LanguageSwitcher } from '../components/artifact/LanguageSwitcher';
@@ -10,7 +11,6 @@ import { AudioGuidePlayer } from '../components/artifact/AudioGuidePlayer';
 import { ArtifactInteractiveChallenge } from '../components/artifact/ArtifactInteractiveChallenge';
 import { ArtifactAnatomyInspector } from '../components/artifact/ArtifactAnatomyInspector';
 import { EthnographicDossierCard } from '../components/artifact/EthnographicDossierCard';
-import { ARTIFACT_ACADEMIC_PROFILES } from '../data/academicAnatomyData';
 import { ArtifactCard } from '../components/artifact/ArtifactCard';
 import { CommunityFeedbackSection } from '../components/feedback/CommunityFeedbackSection';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -32,6 +32,7 @@ export const ArtifactDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const { lang, setLang, t } = useLanguage();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
+  const [academicProfile, setAcademicProfile] = useState<ArtifactAcademicProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [langMode, setLangMode] = useState<LanguageMode>(lang);
   const [activeVocab, setActiveVocab] = useState<VocabularyItem | null>(null);
@@ -57,19 +58,47 @@ export const ArtifactDetailPage: React.FC = () => {
       const initial = artifactService.getBySlug(slug);
       if (initial && isMounted) {
         setArtifact(initial);
+        const cachedProfile = getArtifactSlugAliases(initial.slug)
+          .map((s) => academicProfileService.getCachedBySlug(s))
+          .find(Boolean);
+        setAcademicProfile(cachedProfile || null);
+      } else {
+        setAcademicProfile(null);
       }
 
       // Live Supabase fetch
+      if (!artifactService.isLoaded()) {
+        artifactService.fetchAll().catch(() => {});
+      }
+
       artifactService.fetchBySlug(slug).then(async (found) => {
         if (!isMounted) return;
         if (found) {
           try {
-            const dbVocab = await vocabularyService.getByArtifactId(found.id);
+            const [dbVocab, dbProfile] = await Promise.all([
+              vocabularyService.getByArtifactId(found.id),
+              academicProfileService.fetchBySlug(found.slug)
+            ]);
             if (dbVocab && dbVocab.length > 0 && isMounted) {
               found.vocabulary = dbVocab;
             }
+            if (isMounted) {
+              if (dbProfile) {
+                setAcademicProfile(dbProfile);
+              } else {
+                for (const alias of getArtifactSlugAliases(found.slug)) {
+                  if (alias !== found.slug) {
+                    const altProfile = await academicProfileService.fetchBySlug(alias);
+                    if (altProfile && isMounted) {
+                      setAcademicProfile(altProfile);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
           } catch (vErr) {
-            console.warn('[ArtifactDetailPage] Vocabulary fetch fallback:', vErr);
+            console.warn('[ArtifactDetailPage] Secondary metadata fetch notice:', vErr);
           }
           if (isMounted) {
             setArtifact({ ...found });
@@ -150,7 +179,6 @@ export const ArtifactDetailPage: React.FC = () => {
   }
 
   const relatedArtifacts = artifactService.getRelated(artifact.slug, 3);
-  const academicProfile = ARTIFACT_ACADEMIC_PROFILES[artifact.slug];
 
   const renderBilingual = (textVi: string, textEn: string) => {
     if (langMode === 'vi') {

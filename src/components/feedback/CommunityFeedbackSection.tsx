@@ -16,7 +16,10 @@ import {
 } from 'lucide-react';
 import { feedbackService } from '../../services/feedbackService';
 import { reviewService } from '../../services/reviewService';
+import { artifactService } from '../../services/artifactService';
+import { contentService, WebsiteContentRecord } from '../../services/contentService';
 import { FeedbackComment } from '../../types/feedback';
+import { Artifact } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 interface CommunityFeedbackSectionProps {
@@ -31,7 +34,13 @@ export const CommunityFeedbackSection: React.FC<CommunityFeedbackSectionProps> =
   subtitleOverride
 }) => {
   const { lang, t } = useLanguage();
-  const [comments, setComments] = useState<FeedbackComment[]>(() => feedbackService.getAll());
+  const [comments, setComments] = useState<FeedbackComment[]>(() =>
+    reviewService.getCachedApprovedReviews()
+  );
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [sectionIntro, setSectionIntro] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('feedback_section_intro')
+  );
   const [activeFilter, setActiveFilter] = useState<string>(initialArtifactSlug || 'all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [displayCount, setDisplayCount] = useState(6);
@@ -56,41 +65,68 @@ export const CommunityFeedbackSection: React.FC<CommunityFeedbackSectionProps> =
       }
     }).catch(() => {});
 
+    artifactService.fetchAll().then((data) => {
+      if (isMounted && data && data.length > 0) {
+        setArtifacts(data);
+      }
+    }).catch(() => {});
+
+    contentService.getByKey('feedback_section_intro').then((data) => {
+      if (isMounted && data) setSectionIntro(data);
+    }).catch(() => {});
+
+    const handleArtifactsUpdate = () => {
+      if (isMounted) setArtifacts([...artifactService.getAll()]);
+    };
+    const handleContentsUpdate = () => {
+      if (isMounted) setSectionIntro(contentService.getCachedByKey('feedback_section_intro'));
+    };
+
     const handleUpdate = () => {
       reviewService.getApprovedReviews().then((dbComments) => {
-        if (isMounted && dbComments && dbComments.length > 0) {
+        if (isMounted) {
           setComments(dbComments);
-        } else {
-          setComments(feedbackService.getAll());
         }
       }).catch(() => {
-        if (isMounted) setComments(feedbackService.getAll());
+        if (isMounted) setComments(reviewService.getCachedApprovedReviews());
       });
     };
     window.addEventListener('cotu_feedback_updated', handleUpdate);
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
     return () => {
       isMounted = false;
       window.removeEventListener('cotu_feedback_updated', handleUpdate);
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
     };
   }, []);
 
-  const filterOptions = [
-    { id: 'all', labelVi: 'Tất cả phản hồi', labelEn: 'All Feedback' },
-    { id: 'feedback-critique', labelVi: '💡 Góp ý cải thiện (3–4★)', labelEn: '💡 Suggestions (3–4★)' },
-    { id: 'guol-communal-house', labelVi: 'Nhà Gươl', labelEn: 'Gươl House' },
-    { id: 'ktu-traditional-drum', labelVi: 'Trống K’tu', labelEn: 'K’tu Drum' },
-    { id: 'tkoor-sacred-pillar', labelVi: 'Cây Nêu T’koor', labelEn: 'T’koor Pillar' },
-    { id: 'bahieng-woven-basket', labelVi: 'Gùi Ba-hieng', labelEn: 'Ba-hieng Basket' },
-    { id: 'top-rated', labelVi: 'Yêu thích nhất', labelEn: 'Most Liked' }
-  ];
+  const filterOptions = useMemo(
+    () => [
+      { id: 'all', labelVi: 'Tất cả phản hồi', labelEn: 'All Feedback' },
+      { id: 'feedback-critique', labelVi: '💡 Góp ý cải thiện (3–4★)', labelEn: '💡 Suggestions (3–4★)' },
+      ...artifacts.map((a) => ({
+        id: a.slug,
+        labelVi: a.name.vi,
+        labelEn: a.name.en
+      })),
+      { id: 'top-rated', labelVi: 'Yêu thích nhất', labelEn: 'Most Liked' }
+    ],
+    [artifacts]
+  );
 
-  const artifactTargetOptions = [
-    { slug: 'all', nameVi: 'Toàn bộ Không gian Di sản WebAR', nameEn: 'Entire WebAR Heritage Space' },
-    { slug: 'guol-communal-house', nameVi: 'Nhà Gươl Truyền Thống', nameEn: 'Gươl Communal House' },
-    { slug: 'ktu-traditional-drum', nameVi: 'Trống K’tu Truyền Thống', nameEn: 'K’tu Traditional Drum' },
-    { slug: 'tkoor-sacred-pillar', nameVi: 'Cây Nêu Thần T’koor', nameEn: 'T’koor Sacred Pillar' },
-    { slug: 'bahieng-woven-basket', nameVi: 'Gùi Ba-hieng Đan Lát', nameEn: 'Ba-hieng Woven Basket' }
-  ];
+  const artifactTargetOptions = useMemo(
+    () => [
+      { slug: 'all', nameVi: 'Toàn bộ Không gian Di sản WebAR', nameEn: 'Entire WebAR Heritage Space' },
+      ...artifacts.map((a) => ({
+        slug: a.slug,
+        nameVi: a.name.vi,
+        nameEn: a.name.en
+      }))
+    ],
+    [artifacts]
+  );
 
   const roleSuggestions = [
     'Frontend / WebGL Dev',
@@ -221,18 +257,12 @@ export const CommunityFeedbackSection: React.FC<CommunityFeedbackSectionProps> =
 
             <h2 className="text-2xl sm:text-4xl font-serif font-bold text-heritage-wood leading-tight">
               {titleOverride ||
-                t(
-                  'Cảm Nhận Thực Tế & Góp Ý Từ Cộng Đồng',
-                  'Authentic Visitor Reflections & Public Guestbook'
-                )}
+                t(sectionIntro?.title_vi || '', sectionIntro?.title_en || '')}
             </h2>
 
             <p className="text-sm sm:text-base text-heritage-woodLight/85 leading-relaxed">
               {subtitleOverride ||
-                t(
-                  'Những chia sẻ chân thật từ người dùng Hà Nội, cộng đồng lập trình viên, chuyên gia đồ họa 3D và bạn bè quốc tế. Mọi phản hồi đều được công khai trực tiếp và lan tỏa giá trị di sản.',
-                  'Authentic reflections from Hanoi visitors, tech & WebAR developers, 3D artists, and international explorers. Every thought is publicly celebrated.'
-                )}
+                t(sectionIntro?.content_vi || '', sectionIntro?.content_en || '')}
             </p>
           </div>
 

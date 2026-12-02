@@ -637,7 +637,8 @@ export const AdminWebsiteContentPage: React.FC = () => {
                     </label>
                     <input
                       type="text"
-                      value={contents['contact_info']?.title_vi || 'contact@cotuheritage.vn'}
+                      value={contents['contact_info']?.title_vi ?? ''}
+                      placeholder="contact@cotuheritage.vn"
                       onChange={(e) => handleFieldChange('contact_info', 'title_vi', e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-[#0a120e] border border-emerald-800/40 rounded-xl text-white text-xs font-sans"
                     />
@@ -648,7 +649,8 @@ export const AdminWebsiteContentPage: React.FC = () => {
                     </label>
                     <input
                       type="text"
-                      value={contents['contact_info']?.title_en || 'Huyện Tây Giang, Tỉnh Quảng Nam'}
+                      value={contents['contact_info']?.title_en ?? ''}
+                      placeholder="Xã Tây Giang, Thành phố Đà Nẵng"
                       onChange={(e) => handleFieldChange('contact_info', 'title_en', e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-[#0a120e] border border-emerald-800/40 rounded-xl text-white text-xs font-sans"
                     />
@@ -660,7 +662,8 @@ export const AdminWebsiteContentPage: React.FC = () => {
                     </label>
                     <textarea
                       rows={3}
-                      value={contents['contact_info']?.content_vi || 'Dự án nghiên cứu bảo tồn và số hóa di sản văn hóa Cơ Tu phục vụ giáo dục cộng đồng và du lịch trải nghiệm số WebAR.'}
+                      value={contents['contact_info']?.content_vi ?? ''}
+                      placeholder="Dự án nghiên cứu bảo tồn và số hóa di sản văn hóa Cơ Tu phục vụ giáo dục cộng đồng và du lịch trải nghiệm số WebAR."
                       onChange={(e) => handleFieldChange('contact_info', 'content_vi', e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-[#0a120e] border border-emerald-800/40 rounded-xl text-white text-xs font-sans"
                     />

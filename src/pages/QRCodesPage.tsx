@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { artifactService } from '../services/artifactService';
 import { qrService } from '../services/qrService';
+import { contentService, WebsiteContentRecord } from '../services/contentService';
 import { QRLabelItem } from '../components/qr/QRLabelItem';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Artifact } from '../types';
@@ -13,7 +14,10 @@ import {
 } from 'lucide-react';
 
 export const QRCodesPage: React.FC = () => {
-  const [artifacts, setArtifacts] = useState<Artifact[]>(artifactService.getAll());
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [pageIntro, setPageIntro] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('qr_page_intro')
+  );
   const isLocalhost = qrService.isLocalhost();
   const baseUrl = qrService.getBaseUrl();
   const { t } = useLanguage();
@@ -24,6 +28,16 @@ export const QRCodesPage: React.FC = () => {
         setArtifacts(data);
       }
     }).catch(() => {});
+
+    contentService.getByKey('qr_page_intro').then((data) => {
+      if (data) setPageIntro(data);
+    }).catch(() => {});
+
+    const handleContentsUpdate = () => {
+      setPageIntro(contentService.getCachedByKey('qr_page_intro'));
+    };
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    return () => window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
   }, []);
 
   const handlePrintAll = () => {
@@ -42,13 +56,10 @@ export const QRCodesPage: React.FC = () => {
               <span>{t('Nhãn trưng bày bảo tàng số', 'Digital Museum Exhibit Labels')}</span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-serif font-semibold text-heritage-wood">
-              {t('Trình Tạo & In Mã QR Hiện Vật', 'Artifact QR Label Generator & Printer')}
+              {t(pageIntro?.title_vi || '', pageIntro?.title_en || '')}
             </h1>
             <p className="text-xs sm:text-sm text-heritage-woodMuted max-w-2xl leading-relaxed">
-              {t(
-                'Mã QR được gắn cạnh hiện vật thật tại không gian trưng bày hoặc trường học. Khi khách tham quan hoặc học sinh dùng điện thoại quét mã, trình duyệt sẽ tự động mở đúng trang chi tiết của hiện vật đó.',
-                'Attach these QR labels next to physical exhibits at museums or schools. Visitors and students can scan the code with their phone camera to open the artifact’s 3D/AR and bilingual page immediately.'
-              )}
+              {t(pageIntro?.content_vi || '', pageIntro?.content_en || '')}
             </p>
           </div>
 

@@ -1,6 +1,6 @@
 import { getSupabase } from '../lib/supabase';
 import { FeedbackComment } from '../types/feedback';
-import { SEED_FEEDBACK_COMMENTS } from './feedbackService';
+import { feedbackService } from './feedbackService';
 
 export interface NewReviewInput {
   targetArtifactSlug?: string;
@@ -35,7 +35,40 @@ export interface ReviewDbRecord {
   } | null;
 }
 
+const REVIEWS_CACHE_KEY = 'cotu_approved_reviews_cache_v1';
+
+function readCache(): FeedbackComment[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(REVIEWS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as FeedbackComment[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function writeCache(items: FeedbackComment[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(REVIEWS_CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
 export const reviewService = {
+  getCachedApprovedReviews(artifactSlug?: string): FeedbackComment[] {
+    const cached = readCache().map((c) => feedbackService.applyUserLikes(c));
+    if (!artifactSlug || artifactSlug === 'all') return cached;
+    return cached.filter(
+      (c) => c.targetArtifactSlug === 'all' || c.targetArtifactSlug === artifactSlug
+    );
+  },
+
   mapDbRecordToFeedbackComment(rec: ReviewDbRecord): FeedbackComment {
     const createdDate = new Date(rec.created_at);
     const diffMinutes = Math.floor((Date.now() - createdDate.getTime()) / 60000);
@@ -57,7 +90,7 @@ export const reviewService = {
 
     const artifactSlug = rec.artifacts?.slug || (rec.artifact_id ? undefined : 'all');
 
-    return {
+    const base: FeedbackComment = {
       id: rec.id,
       authorName: rec.reviewer_name || 'Khách tham quan',
       authorRole: rec.reviewer_role_vi || 'Khách tham quan WebAR',
@@ -68,8 +101,10 @@ export const reviewService = {
       badgeEn: rec.badge_en || undefined,
       rating: rec.rating,
       targetArtifactSlug: artifactSlug,
-      targetArtifactNameVi: rec.artifacts?.name_vi || (artifactSlug === 'all' ? 'Toàn bộ Không gian Di sản WebAR' : undefined),
-      targetArtifactNameEn: rec.artifacts?.name_en || (artifactSlug === 'all' ? 'WebAR Heritage Space' : undefined),
+      targetArtifactNameVi:
+        rec.artifacts?.name_vi || (artifactSlug === 'all' ? 'Toàn bộ Không gian Di sản WebAR' : undefined),
+      targetArtifactNameEn:
+        rec.artifacts?.name_en || (artifactSlug === 'all' ? 'WebAR Heritage Space' : undefined),
       contentVi: rec.comment,
       contentEn: rec.comment,
       timeAgoVi,
@@ -79,21 +114,18 @@ export const reviewService = {
       isVerified: rec.is_verified,
       isUserCreated: false
     };
+
+    return feedbackService.applyUserLikes(base);
   },
 
   async getApprovedReviews(artifactSlug?: string): Promise<FeedbackComment[]> {
     const supabase = getSupabase();
     if (!supabase) {
-      if (!artifactSlug || artifactSlug === 'all') {
-        return SEED_FEEDBACK_COMMENTS;
-      }
-      return SEED_FEEDBACK_COMMENTS.filter(
-        (c) => c.targetArtifactSlug === 'all' || c.targetArtifactSlug === artifactSlug
-      );
+      return this.getCachedApprovedReviews(artifactSlug);
     }
 
     try {
-      let query = supabase
+      const { data, error } = await supabase
         .from('artifact_reviews')
         .select(`
           id,
@@ -120,17 +152,15 @@ export const reviewService = {
         .eq('status', 'approved')
         .order('created_at', { ascending: false });
 
-      const { data, error } = await query;
-
-      if (error || !data || data.length === 0) {
-        if (error) console.warn('[reviewService] Falling back to seed comments:', error.message);
-        if (!artifactSlug || artifactSlug === 'all') return SEED_FEEDBACK_COMMENTS;
-        return SEED_FEEDBACK_COMMENTS.filter(
-          (c) => c.targetArtifactSlug === 'all' || c.targetArtifactSlug === artifactSlug
-        );
+      if (error || !data) {
+        if (error) console.warn('[reviewService] Query notice:', error.message);
+        return this.getCachedApprovedReviews(artifactSlug);
       }
 
-      const comments = (data as unknown as ReviewDbRecord[]).map(this.mapDbRecordToFeedbackComment);
+      const comments = (data as unknown as ReviewDbRecord[]).map((rec) =>
+        this.mapDbRecordToFeedbackComment(rec)
+      );
+      writeCache(comments);
 
       if (artifactSlug && artifactSlug !== 'all') {
         return comments.filter(
@@ -139,8 +169,8 @@ export const reviewService = {
       }
       return comments;
     } catch (err) {
-      console.warn('[reviewService] Network error, using fallback:', err);
-      return SEED_FEEDBACK_COMMENTS;
+      console.warn('[reviewService] Network error:', err);
+      return this.getCachedApprovedReviews(artifactSlug);
     }
   },
 
@@ -185,10 +215,7 @@ export const reviewService = {
   async submitReview(input: NewReviewInput): Promise<{ success: boolean; message: string }> {
     const supabase = getSupabase();
     if (!supabase) {
-      return {
-        success: true,
-        message: 'Đánh giá của bạn đã được ghi nhận cục bộ (chế độ demo).'
-      };
+      throw new Error('Supabase client not configured');
     }
 
     try {
@@ -220,7 +247,7 @@ export const reviewService = {
           reviewer_role_en: input.reviewerRoleEn?.trim() || 'WebAR Visitor',
           rating: Math.min(5, Math.max(1, input.rating)),
           comment: input.comment.trim(),
-          status: 'pending', // Enforced both in client and by database RLS & trigger
+          status: 'pending',
           avatar_bg: 'from-amber-600 to-rose-700',
           avatar_initials: initials || 'CT',
           likes: 0,

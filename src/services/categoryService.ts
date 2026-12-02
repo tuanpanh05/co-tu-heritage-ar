@@ -12,59 +12,42 @@ export interface CategoryRecord {
   updated_at?: string;
 }
 
-const STATIC_FALLBACK_CATEGORIES: CategoryRecord[] = [
-  {
-    id: 'cat-01',
-    slug: 'architecture',
-    name_vi: 'Kiến trúc truyền thống',
-    name_en: 'Traditional Architecture',
-    description_vi: 'Nhà Gươl và không gian kiến trúc bản địa của người Cơ Tu',
-    description_en: 'Gươl communal house and vernacular architecture of Cơ Tu people',
-    display_order: 1
-  },
-  {
-    id: 'cat-02',
-    slug: 'musical_instrument',
-    name_vi: 'Nhạc cụ cổ truyền',
-    name_en: 'Traditional Musical Instruments',
-    description_vi: 'Trống K’tu, chiêng đồng và âm nhạc tâm linh đại ngàn',
-    description_en: 'K’tu drums, bronze gongs, and highland ceremonial soundscapes',
-    display_order: 2
-  },
-  {
-    id: 'cat-03',
-    slug: 'weaving_craft',
-    name_vi: 'Đan lát & Dệt thổ cẩm',
-    name_en: 'Basketry & Brocade Weaving',
-    description_vi: 'Nghề dệt thổ cẩm đính cườm và đan gùi Ba-hieng tinh xảo',
-    description_en: 'Beaded brocade weaving and master Ba-hieng rattan basketry',
-    display_order: 3
-  },
-  {
-    id: 'cat-04',
-    slug: 'spiritual_sculpture',
-    name_vi: 'Điêu khắc & Tâm linh',
-    name_en: 'Spiritual Sculpture',
-    description_vi: 'Nghệ thuật đẽo khắc gỗ cột tế T’kơơr và linh vật rừng già',
-    description_en: 'Master woodcarvings of ceremonial poles and sacred wildlife',
-    display_order: 4
-  },
-  {
-    id: 'cat-05',
-    slug: 'daily_tool',
-    name_vi: 'Công cụ đời sống',
-    name_en: 'Daily Living & Hunting Tools',
-    description_vi: 'Vật dụng sinh hoạt, săn bắt và sản xuất nương rẫy truyền thống',
-    description_en: 'Traditional tools for domestic living, foraging, and hunting',
-    display_order: 5
+const CACHE_KEY = 'cotu_categories_cache_v1';
+
+function readCache(): CategoryRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as CategoryRecord[];
+    }
+  } catch {
+    // ignore
   }
-];
+  return [];
+}
+
+function writeCache(items: CategoryRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CACHE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+let memoryCache: CategoryRecord[] = readCache();
 
 export const categoryService = {
+  getCached(): CategoryRecord[] {
+    return memoryCache;
+  },
+
   async getAll(): Promise<CategoryRecord[]> {
     const supabase = getSupabase();
     if (!supabase) {
-      return STATIC_FALLBACK_CATEGORIES;
+      return memoryCache;
     }
 
     try {
@@ -73,15 +56,18 @@ export const categoryService = {
         .select('*')
         .order('display_order', { ascending: true });
 
-      if (error || !data || data.length === 0) {
-        if (error) console.warn('[categoryService] Using fallback categories:', error.message);
-        return STATIC_FALLBACK_CATEGORIES;
+      if (error || !data) {
+        if (error) console.warn('[categoryService] Supabase query notice:', error.message);
+        return memoryCache;
       }
 
-      return data as CategoryRecord[];
+      const mapped = data as CategoryRecord[];
+      memoryCache = mapped;
+      writeCache(mapped);
+      return mapped;
     } catch (err) {
-      console.warn('[categoryService] Network error, using fallback categories:', err);
-      return STATIC_FALLBACK_CATEGORIES;
+      console.warn('[categoryService] Network error:', err);
+      return memoryCache;
     }
   },
 

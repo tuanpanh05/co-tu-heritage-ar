@@ -24,18 +24,25 @@ import {
   AnalyticsEventType
 } from '../services/analyticsService';
 import { artifactService } from '../services/artifactService';
-import { VOCABULARY_BANK } from '../data/vocabularyBankData';
+import { learningService, ExtendedVocabularyItem } from '../services/learningService';
+import { contentService, WebsiteContentRecord } from '../services/contentService';
 import { useLanguage } from '../contexts/LanguageContext';
+import { Artifact } from '../types';
 
 export const DashboardPage: React.FC = () => {
   const { lang, t } = useLanguage();
   const [stats, setStats] = useState<AnalyticsState>(() => analyticsService.getState());
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [vocabBank, setVocabBank] = useState<ExtendedVocabularyItem[]>(() =>
+    learningService.getCachedVocabularyBank()
+  );
+  const [pageIntro, setPageIntro] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('dashboard_page_intro')
+  );
   const [historyFilter, setHistoryFilter] = useState<
     'all' | 'artifact_ar' | 'clil_audio' | 'quiz'
   >('all');
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
-
-  const artifacts = artifactService.getAll();
 
   const refreshData = () => {
     setStats(analyticsService.getState());
@@ -51,14 +58,52 @@ export const DashboardPage: React.FC = () => {
   useEffect(() => {
     refreshData();
     handleSyncCloud();
+    artifactService.fetchAll().then((data) => {
+      if (data && data.length > 0) setArtifacts(data);
+    }).catch(() => { });
+
+    learningService.fetchVocabularyBank().then((data) => {
+      if (data && data.length > 0) setVocabBank(data);
+    }).catch(() => {});
+
+    contentService.getByKey('dashboard_page_intro').then((data) => {
+      if (data) setPageIntro(data);
+    }).catch(() => {});
+
+    const handleArtifactsUpdate = () => {
+      setArtifacts([...artifactService.getAll()]);
+    };
+    const handleContentsUpdate = () => {
+      setPageIntro(contentService.getCachedByKey('dashboard_page_intro'));
+    };
 
     window.addEventListener('cotu_analytics_updated', refreshData);
     window.addEventListener('cotu_notebook_updated', refreshData);
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
     return () => {
       window.removeEventListener('cotu_analytics_updated', refreshData);
       window.removeEventListener('cotu_notebook_updated', refreshData);
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
     };
   }, []);
+
+  const totalVocabCount = React.useMemo(() => {
+    const terms = new Set(vocabBank.map((v) => v.term.toLowerCase().trim()));
+    artifacts.forEach((a) =>
+      a.vocabulary.forEach((v) => terms.add(v.term.toLowerCase().trim()))
+    );
+    return terms.size;
+  }, [artifacts, vocabBank]);
+
+  const deviceBreakdown = React.useMemo(() => {
+    const total = stats.history.length;
+    if (total === 0) return { mobilePct: 0, desktopPct: 0 };
+    const mobileCount = stats.history.filter((h) => h.device === 'mobile').length;
+    const mobilePct = Math.round((mobileCount / total) * 100);
+    return { mobilePct, desktopPct: 100 - mobilePct };
+  }, [stats.history]);
 
   const totalArtifactExplorations =
     (stats.eventCounts.artifact_view || 0) + (stats.eventCounts.ar_launch || 0);
@@ -69,7 +114,7 @@ export const DashboardPage: React.FC = () => {
   const avgQuizScore =
     stats.quizAttempts > 0
       ? Math.round(stats.quizTotalScorePercent / stats.quizAttempts)
-      : 84;
+      : 0;
 
   const rankedArtifacts = [...artifacts].sort(
     (a, b) => (stats.artifactViews[b.slug] || 0) - (stats.artifactViews[a.slug] || 0)
@@ -187,17 +232,11 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             <h1 className="text-2xl sm:text-4xl font-serif font-semibold text-white">
-              {t(
-                'Bức Tranh Tương Tác & Hành Trình Khám Phá',
-                'Visitor Engagement & Exploration Journey'
-              )}
+              {t(pageIntro?.title_vi || '', pageIntro?.title_en || '')}
             </h1>
 
             <p className="text-xs sm:text-sm text-heritage-wood/80 leading-relaxed">
-              {t(
-                'Ghi nhận trực tiếp sức lan tỏa của 5 hiện vật văn hóa Cơ Tu qua lượt quét QR tại điểm trưng bày, tương tác mô hình 3D/AR và hành trình học từ vựng song ngữ.',
-                'Real-time overview of how visitors and students engage with 5 Cơ Tu cultural artifacts via exhibit QR scans, 3D/AR models, and bilingual storytelling.'
-              )}
+              {t(pageIntro?.content_vi || '', pageIntro?.content_en || '')}
             </p>
 
             <div className="inline-flex items-center space-x-2 text-xs text-heritage-ochre bg-heritage-ochre/15 border border-heritage-ochre/30 px-3.5 py-1.5 rounded-full">
@@ -322,7 +361,7 @@ export const DashboardPage: React.FC = () => {
             </span>
             <span>
               {t('Kho từ vựng:', 'Lexicon bank:')}{' '}
-              <strong className="text-heritage-ochre">{VOCABULARY_BANK.length + 14}</strong>
+              <strong className="text-heritage-ochre">{totalVocabCount}</strong>
             </span>
           </div>
         </div>
@@ -346,7 +385,7 @@ export const DashboardPage: React.FC = () => {
               <p className="text-xs text-heritage-woodMuted mt-0.5">
                 {t(
                   'Tỉ trọng lượt quét QR và tương tác 3D trên từng hiện vật tiêu biểu',
-                  'Share of QR scans and 3D interactions across the 5 featured artifacts'
+                  `Share of QR scans and 3D interactions across the ${artifacts.length} featured artifacts`
                 )}
               </p>
             </div>
@@ -366,13 +405,12 @@ export const DashboardPage: React.FC = () => {
                   <div className="flex items-center gap-3.5">
                     {/* Rank Badge */}
                     <div
-                      className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                        index === 0
-                          ? 'bg-heritage-ochre/20 text-heritage-ochre border border-heritage-ochre/50'
-                          : index === 1
+                      className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${index === 0
+                        ? 'bg-heritage-ochre/20 text-heritage-ochre border border-heritage-ochre/50'
+                        : index === 1
                           ? 'bg-[#14221A] text-heritage-wood border border-heritage-ochre/20'
                           : 'bg-[#0A120E] text-heritage-woodMuted border border-[#1E3029]'
-                      }`}
+                        }`}
                     >
                       #{index + 1}
                     </div>
@@ -430,7 +468,9 @@ export const DashboardPage: React.FC = () => {
                   <Smartphone className="w-4 h-4" />
                   <span>{t('Điện thoại (Quét QR / AR)', 'Mobile (QR & WebAR)')}</span>
                 </div>
-                <div className="text-2xl font-serif font-semibold text-heritage-wood">68%</div>
+                <div className="text-2xl font-serif font-semibold text-heritage-wood">
+                  {deviceBreakdown.mobilePct}%
+                </div>
                 <p className="text-[11px] text-heritage-woodMuted">
                   {t('Quét trực tiếp tại mô hình trưng bày', 'Scanned at physical exhibit labels')}
                 </p>
@@ -441,7 +481,9 @@ export const DashboardPage: React.FC = () => {
                   <Monitor className="w-4 h-4" />
                   <span>{t('Máy tính (Lớp học 3D)', 'Desktop (3D Classroom)')}</span>
                 </div>
-                <div className="text-2xl font-serif font-semibold text-heritage-wood">32%</div>
+                <div className="text-2xl font-serif font-semibold text-heritage-wood">
+                  {deviceBreakdown.desktopPct}%
+                </div>
                 <p className="text-[11px] text-heritage-woodMuted">
                   {t('Trình chiếu & ôn tập từ vựng', 'Classroom projection & study')}
                 </p>
@@ -539,11 +581,10 @@ export const DashboardPage: React.FC = () => {
               <button
                 key={tab.id}
                 onClick={() => setHistoryFilter(tab.id as any)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
-                  historyFilter === tab.id
-                    ? 'bg-heritage-ochre text-slate-950 font-bold shadow-xs'
-                    : 'bg-[#0A120E] text-heritage-wood/70 border border-[#1E3029] hover:bg-[#14221A] hover:text-heritage-wood'
-                }`}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${historyFilter === tab.id
+                  ? 'bg-heritage-ochre text-slate-950 font-bold shadow-xs'
+                  : 'bg-[#0A120E] text-heritage-wood/70 border border-[#1E3029] hover:bg-[#14221A] hover:text-heritage-wood'
+                  }`}
               >
                 {t(tab.vi, tab.en)}
               </button>

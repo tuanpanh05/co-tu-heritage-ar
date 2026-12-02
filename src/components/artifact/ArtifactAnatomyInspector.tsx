@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AnatomyHotspot } from '../../data/academicAnatomyData';
+import { AnatomyHotspot } from '../../services/academicProfileService';
 import { speechService } from '../../services/speechService';
 import { useLanguage } from '../../contexts/LanguageContext';
 import {

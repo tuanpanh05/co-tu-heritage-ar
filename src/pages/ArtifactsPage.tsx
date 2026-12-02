@@ -1,14 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { artifactService } from '../services/artifactService';
 import { categoryService, CategoryRecord } from '../services/categoryService';
+import { contentService, WebsiteContentRecord } from '../services/contentService';
 import { ArtifactCard } from '../components/artifact/ArtifactCard';
 import { Search, Filter, Layers, X, Sparkles, RefreshCw, Loader2 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Artifact } from '../types';
 
 export const ArtifactsPage: React.FC = () => {
-  const [artifacts, setArtifacts] = useState<Artifact[]>(artifactService.getAll());
-  const [categoriesData, setCategoriesData] = useState<CategoryRecord[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [categoriesData, setCategoriesData] = useState<CategoryRecord[]>(() =>
+    categoryService.getCached()
+  );
+  const [pageIntro, setPageIntro] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('artifacts_page_intro')
+  );
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,12 +26,14 @@ export const ArtifactsPage: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const [fetchedCats, fetchedArts] = await Promise.all([
+      const [fetchedCats, fetchedArts, fetchedIntro] = await Promise.all([
         categoryService.getAll(),
-        artifactService.fetchAll()
+        artifactService.fetchAll(),
+        contentService.getByKey('artifacts_page_intro')
       ]);
       setCategoriesData(fetchedCats);
       setArtifacts(fetchedArts);
+      if (fetchedIntro) setPageIntro(fetchedIntro);
     } catch (err: any) {
       console.warn('[ArtifactsPage] Failed to fetch live data:', err);
       setError('Không thể kết nối đến cơ sở dữ liệu. Đang hiển thị dữ liệu lưu tạm.');
@@ -36,25 +44,24 @@ export const ArtifactsPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const handleContentsUpdate = () => {
+      setPageIntro(contentService.getCachedByKey('artifacts_page_intro'));
+    };
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    return () => window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
   }, []);
 
   const categories = useMemo(() => {
     const list = [
       { id: 'all', labelVi: 'Tất cả hiện vật', labelEn: 'All Artifacts' }
     ];
-    if (categoriesData.length > 0) {
-      categoriesData.forEach((c) => {
-        list.push({
-          id: c.slug,
-          labelVi: c.name_vi,
-          labelEn: c.name_en
-        });
+    categoriesData.forEach((c) => {
+      list.push({
+        id: c.slug,
+        labelVi: c.name_vi,
+        labelEn: c.name_en
       });
-    } else {
-      artifactService.getCategories().forEach((c) => {
-        if (c.id !== 'all') list.push(c);
-      });
-    }
+    });
     return list;
   }, [categoriesData]);
 
@@ -94,13 +101,10 @@ export const ArtifactsPage: React.FC = () => {
           <span>{t('Bộ sưu tập Bảo tàng Số Tây Giang', 'Tây Giang Museum Collection')}</span>
         </div>
         <h1 className="text-2xl sm:text-4xl font-serif font-bold text-heritage-wood">
-          {t('Di Sản Văn Hóa Cơ Tu Trong Không Gian 3D/AR', 'Cơ Tu Tangible Cultural Heritage Collection')}
+          {t(pageIntro?.title_vi || '', pageIntro?.title_en || '')}
         </h1>
         <p className="text-xs sm:text-sm text-heritage-woodLight/85 max-w-2xl leading-relaxed">
-          {t(
-            'Khám phá chiều sâu lịch sử, kỹ thuật đẽo khắc và âm thanh linh thiêng của từng hiện vật tiêu biểu. Trải nghiệm mô hình 3D tương tác 360° và đặt hiện vật vào không gian thực tế qua WebAR.',
-            'Explore the historical depth, craftsmanship, and spiritual significance of iconic artifacts. Inspect 360° interactive 3D models and project them into physical space via WebAR.'
-          )}
+          {t(pageIntro?.content_vi || '', pageIntro?.content_en || '')}
         </p>
       </div>
 

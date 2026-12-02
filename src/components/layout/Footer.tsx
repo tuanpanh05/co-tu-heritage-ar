@@ -1,36 +1,76 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, QrCode, Compass } from 'lucide-react';
+import { Sparkles, QrCode, Compass, Mail, MapPin } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useAdminAuth } from '../../contexts/AdminAuthContext';
 import { contentService, WebsiteContentRecord } from '../../services/contentService';
+import { artifactService } from '../../services/artifactService';
+import { storageService } from '../../services/storageService';
 
 export const Footer: React.FC = () => {
   const { t } = useLanguage();
   const { isAuthenticated, isSuperAdmin, logout } = useAdminAuth();
-  const [aboutContent, setAboutContent] = useState<WebsiteContentRecord | null>(null);
+  const [aboutContent, setAboutContent] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('about_project')
+  );
+  const [contactContent, setContactContent] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('contact_info')
+  );
+  const [artifactCount, setArtifactCount] = useState<number>(() => artifactService.getAll().length);
 
   useEffect(() => {
-    contentService.getByKey('about_project').then((content) => {
-      if (content) setAboutContent(content);
-    }).catch(() => {});
+    let mounted = true;
+    contentService.getAll().then((map) => {
+      if (!mounted) return;
+      if (map.about_project) setAboutContent(map.about_project);
+      if (map.contact_info) setContactContent(map.contact_info);
+    }).catch(() => { });
+
+    artifactService.fetchAll().then((arts) => {
+      if (mounted && arts.length > 0) setArtifactCount(arts.length);
+    }).catch(() => { });
+
+    const handleContentsUpdate = () => {
+      if (!mounted) return;
+      setAboutContent(contentService.getCachedByKey('about_project'));
+      setContactContent(contentService.getCachedByKey('contact_info'));
+    };
+    const handleArtifactsUpdate = () => {
+      if (!mounted) return;
+      setArtifactCount(artifactService.getAll().length);
+    };
+
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    };
   }, []);
+
+  const emblemSrc =
+    storageService.resolveAssetUrl(aboutContent?.image_path, 'website-assets') ||
+    '/images/logo-emblem.png';
+  const contactEmail = contactContent?.title_vi?.trim() || '';
+  const researchLocation = contactContent?.title_en?.trim() || '';
+  const copyrightNote = contactContent?.content_vi?.trim() || '';
 
   return (
     <footer className="relative z-10 bg-[#070D0A]/95 backdrop-blur-xl text-heritage-wood pt-12 pb-8 border-t border-[#23352C] mt-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
+
         {/* Traditional Brocade Accent */}
         <div className="cotu-pattern-divider mb-10" />
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 mb-10">
-          
+
           {/* Col 1: Brand & Mountain Heritage Spirit */}
           <div className="md:col-span-6 space-y-4">
             <div className="flex items-center space-x-3">
               <div className="w-10 h-10 rounded-xl overflow-hidden border border-heritage-ochre/40 shadow-lg bg-[#0A1611] flex items-center justify-center shrink-0">
                 <img
-                  src="/images/logo-emblem.png"
+                  src={emblemSrc}
                   alt="Cơ Tu Heritage Emblem"
                   className="w-full h-full object-cover object-center"
                 />
@@ -39,15 +79,30 @@ export const Footer: React.FC = () => {
                 Cơ Tu Heritage <span className="text-xs font-mono text-heritage-ochre font-normal">AR</span>
               </span>
             </div>
-            
+
             <p className="text-sm text-heritage-woodLight/80 leading-relaxed max-w-lg">
-              {aboutContent
-                ? t(aboutContent.content_vi || '', aboutContent.content_en || '')
-                : t(
-                    'Không gian Bảo tàng Số 3D/AR lưu giữ và lan tỏa vẻ đẹp kiến trúc, nhạc cụ và nghề thủ công truyền thống của đồng bào Cơ Tu giữa đại ngàn Trường Sơn – Tây Giang, Quảng Nam.',
-                    'An interactive 3D/AR Digital Museum preserving and celebrating the architecture, musical instruments, and traditional crafts of the Cơ Tu people in the Trường Sơn – Tây Giang highlands.'
-                  )}
+              {t(aboutContent?.content_vi || '', aboutContent?.content_en || '')}
             </p>
+
+            {(researchLocation || contactEmail) && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-heritage-woodMuted">
+                {researchLocation && (
+                  <span className="inline-flex items-center space-x-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-heritage-ochre shrink-0" />
+                    <span>{researchLocation}</span>
+                  </span>
+                )}
+                {contactEmail && (
+                  <a
+                    href={`mailto:${contactEmail}`}
+                    className="inline-flex items-center space-x-1.5 hover:text-heritage-ochre transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-heritage-ochre shrink-0" />
+                    <span>{contactEmail}</span>
+                  </a>
+                )}
+              </div>
+            )}
 
             <div className="inline-flex items-center space-x-2 text-xs text-heritage-ochre bg-[#101A15] px-3.5 py-1.5 rounded-lg border border-[#23352C]">
               <Compass className="w-3.5 h-3.5 shrink-0" />
@@ -73,7 +128,10 @@ export const Footer: React.FC = () => {
               </li>
               <li>
                 <Link to="/artifacts" className="hover:text-heritage-ochre transition-colors">
-                  {t('5 Hiện vật Văn hóa Cơ Tu', '5 Cultural Artifacts')}
+                  {t(
+                    `${artifactCount} Hiện vật Văn hóa Cơ Tu`,
+                    `${artifactCount} Cultural Artifacts`
+                  )}
                 </Link>
               </li>
               <li>
@@ -120,9 +178,13 @@ export const Footer: React.FC = () => {
 
         {/* Bottom bar */}
         <div className="pt-6 border-t border-[#23352C] flex flex-col sm:flex-row items-center justify-between text-xs text-heritage-woodMuted gap-3 sm:gap-4">
-          <div className="text-center sm:text-left leading-relaxed">
+          <div className="text-center sm:text-left leading-relaxed max-w-2xl">
             © {new Date().getFullYear()} CO TU HERITAGE AR ·{' '}
-            {t('Không gian Di sản Văn hóa Cơ Tu Tây Giang.', 'Tây Giang Cơ Tu Cultural Heritage Space.')}
+            {copyrightNote ||
+              t(
+                `Không gian Di sản Văn hóa Cơ Tu · ${researchLocation}.`,
+                `Cơ Tu Cultural Heritage Space · ${researchLocation}.`
+              )}
           </div>
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-x-3 gap-y-1">
             <div className="flex items-center space-x-1.5 text-heritage-ochre font-mono text-[11px]">

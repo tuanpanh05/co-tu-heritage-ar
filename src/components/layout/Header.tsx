@@ -15,12 +15,20 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { forestSoundService, BG_MUSIC_TRACKS } from '../../services/forestSoundService';
+import { contentService, WebsiteContentRecord } from '../../services/contentService';
+import { storageService } from '../../services/storageService';
 import { openSpotlightTour } from '../common/SpotlightTour';
 
 export const Header: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [forestSoundOn, setForestSoundOn] = useState(true);
   const [trackIdx, setTrackIdx] = useState(0);
+  const [brandContent, setBrandContent] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('header_brand')
+  );
+  const [aboutContent, setAboutContent] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('about_project')
+  );
   const location = useLocation();
   const { lang, setLang, t } = useLanguage();
 
@@ -29,8 +37,31 @@ export const Header: React.FC = () => {
       setForestSoundOn(enabled);
       setTrackIdx(idx);
     });
-    return () => unsub();
+    contentService.getAll().then((map) => {
+      if (map.header_brand) setBrandContent(map.header_brand);
+      if (map.about_project) setAboutContent(map.about_project);
+    }).catch(() => {});
+    const handleContentsUpdate = () => {
+      setBrandContent(contentService.getCachedByKey('header_brand'));
+      setAboutContent(contentService.getCachedByKey('about_project'));
+    };
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    return () => {
+      unsub();
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
+    };
   }, []);
+
+  const brandLogoSrc =
+    storageService.resolveAssetUrl(
+      brandContent?.image_path || aboutContent?.image_path,
+      'website-assets'
+    ) || '/images/logo-emblem.png';
+  const brandTitle = t(brandContent?.title_vi || 'Cơ Tu Heritage', brandContent?.title_en || 'Cơ Tu Heritage');
+  const brandSubtitle = t(
+    brandContent?.content_vi || '',
+    brandContent?.content_en || ''
+  );
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -59,23 +90,25 @@ export const Header: React.FC = () => {
           >
             <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl overflow-hidden border border-heritage-ochre/40 shadow-lg group-hover:border-heritage-ochre/70 group-hover:shadow-glow transition-all duration-300 bg-[#0A1611] flex items-center justify-center shrink-0">
               <img
-                src="/images/logo-emblem.png"
-                alt="Cơ Tu Heritage Emblem"
+                src={brandLogoSrc}
+                alt={brandTitle}
                 className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
               />
             </div>
             <div className="flex flex-col min-w-0">
               <div className="flex items-center space-x-1.5 sm:space-x-2">
                 <span className="text-sm sm:text-lg font-serif font-semibold tracking-tight text-heritage-wood group-hover:text-heritage-ochre transition-colors truncate">
-                  Cơ Tu Heritage
+                  {brandTitle}
                 </span>
                 <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-heritage-ochre/15 border border-heritage-ochre/30 text-heritage-ochre hidden sm:inline-block">
                   AR
                 </span>
               </div>
-              <span className="text-[10px] sm:text-[11px] text-heritage-woodMuted font-medium tracking-wide truncate max-w-[130px] xs:max-w-[200px] sm:max-w-none">
-                {t('Bảo tàng số Tây Giang', 'Tây Giang Digital Museum')}
-              </span>
+              {brandSubtitle && (
+                <span className="text-[10px] sm:text-[11px] text-heritage-woodMuted font-medium tracking-wide truncate max-w-[130px] xs:max-w-[200px] sm:max-w-none">
+                  {brandSubtitle}
+                </span>
+              )}
             </div>
           </Link>
 

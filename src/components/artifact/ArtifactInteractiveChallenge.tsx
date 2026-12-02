@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Artifact } from '../../types';
-import { QUIZ_QUESTIONS } from '../../data/quizData';
-import { VOCABULARY_BANK } from '../../data/vocabularyBankData';
+import { Artifact, QuizQuestion } from '../../types';
 import { VocabularyQuiz } from '../learning/VocabularyQuiz';
 import { VoiceShadowingSimulator } from '../learning/VoiceShadowingSimulator';
-import { ARTIFACT_ACADEMIC_PROFILES } from '../../data/academicAnatomyData';
+import { academicProfileService, VoiceShadowingScript } from '../../services/academicProfileService';
+import { learningService, ExtendedVocabularyItem } from '../../services/learningService';
 import { speechService } from '../../services/speechService';
+import { getArtifactSlugAliases } from '../../services/artifactService';
 import { analyticsService } from '../../services/analyticsService';
 import { useLanguage } from '../../contexts/LanguageContext';
 import confetti from 'canvas-confetti';
@@ -48,6 +48,13 @@ export const ArtifactInteractiveChallenge: React.FC<ArtifactInteractiveChallenge
 }) => {
   const { t } = useLanguage();
   const [activeMode, setActiveMode] = useState<'none' | 'quiz' | 'minigame' | 'shadowing'>('none');
+  const [allQuizzes, setAllQuizzes] = useState<QuizQuestion[]>(() =>
+    learningService.getCachedQuizzes()
+  );
+  const [vocabBank, setVocabBank] = useState<ExtendedVocabularyItem[]>(() =>
+    learningService.getCachedVocabularyBank()
+  );
+  const [shadowingScripts, setShadowingScripts] = useState<VoiceShadowingScript[]>([]);
 
   // Đồng bộ nếu người dùng bấm nút mở nhanh từ AudioGuidePlayer
   useEffect(() => {
@@ -61,6 +68,38 @@ export const ArtifactInteractiveChallenge: React.FC<ArtifactInteractiveChallenge
     setActiveMode('none');
   }, [artifact.slug]);
 
+  const slugAliases = useMemo(() => getArtifactSlugAliases(artifact.slug), [artifact.slug]);
+
+  useEffect(() => {
+    let mounted = true;
+    learningService.fetchQuizzes().then((data) => {
+      if (mounted && data.length > 0) setAllQuizzes(data);
+    }).catch(() => {});
+
+    learningService.fetchVocabularyBank().then((data) => {
+      if (mounted && data.length > 0) setVocabBank(data);
+    }).catch(() => {});
+
+    const cachedProfile = slugAliases
+      .map((s) => academicProfileService.getCachedBySlug(s))
+      .find(Boolean);
+    setShadowingScripts(cachedProfile?.shadowingScripts || []);
+
+    (async () => {
+      for (const s of slugAliases) {
+        const prof = await academicProfileService.fetchBySlug(s);
+        if (prof && prof.shadowingScripts?.length && mounted) {
+          setShadowingScripts(prof.shadowingScripts);
+          break;
+        }
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [slugAliases]);
+
   const handleSelectMode = (mode: 'none' | 'quiz' | 'minigame' | 'shadowing') => {
     setActiveMode(mode);
     if (onModeChange) {
@@ -68,21 +107,19 @@ export const ArtifactInteractiveChallenge: React.FC<ArtifactInteractiveChallenge
     }
   };
 
-  const shadowingScripts = useMemo(() => {
-    return ARTIFACT_ACADEMIC_PROFILES[artifact.slug]?.shadowingScripts || [];
-  }, [artifact.slug]);
-
-  // Lấy bộ câu hỏi Quiz của riêng hiện vật này
+  // Lấy bộ câu hỏi Quiz của riêng hiện vật này từ Supabase
   const artifactQuizQuestions = useMemo(() => {
-    const matched = QUIZ_QUESTIONS.filter((q) => q.relatedArtifactSlug === artifact.slug);
-    return matched.length > 0 ? matched : QUIZ_QUESTIONS.slice(0, 4);
-  }, [artifact.slug]);
+    const matched = allQuizzes.filter((q) =>
+      Boolean(q.relatedArtifactSlug && slugAliases.includes(q.relatedArtifactSlug))
+    );
+    return matched.length > 0 ? matched : allQuizzes.slice(0, 4);
+  }, [allQuizzes, slugAliases]);
 
   // Lấy 5-6 cặp từ vựng của riêng hiện vật này cho Mini-Game Ghép Cặp
   const gamePairsSource = useMemo(() => {
     const list = [...artifact.vocabulary];
-    const extraFromBank = VOCABULARY_BANK.filter(
-      (item) => item.relatedArtifactSlug === artifact.slug
+    const extraFromBank = vocabBank.filter((item) =>
+      slugAliases.includes(item.relatedArtifactSlug)
     );
     extraFromBank.forEach((eb) => {
       if (
@@ -93,7 +130,7 @@ export const ArtifactInteractiveChallenge: React.FC<ArtifactInteractiveChallenge
       }
     });
     return list.slice(0, 5);
-  }, [artifact]);
+  }, [artifact, vocabBank, slugAliases]);
 
   // Trạng thái của Mini-Game Ghép Cặp Mật Mã Rừng Già
   const [cards, setCards] = useState<MatchCardItem[]>([]);

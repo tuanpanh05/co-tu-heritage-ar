@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { feedbackService } from '../../services/feedbackService';
 import { reviewService } from '../../services/reviewService';
+import { artifactService } from '../../services/artifactService';
 import { FeedbackComment } from '../../types/feedback';
+import { Artifact } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 interface LiveFeedbackFloatingTickerProps {
@@ -28,7 +30,10 @@ export const LiveFeedbackFloatingTicker: React.FC<LiveFeedbackFloatingTickerProp
   onCloseExternalDrawer
 }) => {
   const { lang, t } = useLanguage();
-  const [comments, setComments] = useState<FeedbackComment[]>(() => feedbackService.getAll());
+  const [comments, setComments] = useState<FeedbackComment[]>(() =>
+    reviewService.getCachedApprovedReviews()
+  );
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
   const [currentIndex, setCurrentIndex] = useState(0);
 
   // Desktop minimize state
@@ -68,21 +73,31 @@ export const LiveFeedbackFloatingTicker: React.FC<LiveFeedbackFloatingTickerProp
       }
     }).catch(() => {});
 
+    artifactService.fetchAll().then((data) => {
+      if (isMounted && data && data.length > 0) {
+        setArtifacts(data);
+      }
+    }).catch(() => {});
+
+    const handleArtifactsUpdate = () => {
+      if (isMounted) setArtifacts([...artifactService.getAll()]);
+    };
+
     const handleUpdate = () => {
       reviewService.getApprovedReviews().then((dbComments) => {
-        if (isMounted && dbComments && dbComments.length > 0) {
+        if (isMounted) {
           setComments(dbComments);
-        } else {
-          setComments(feedbackService.getAll());
         }
       }).catch(() => {
-        if (isMounted) setComments(feedbackService.getAll());
+        if (isMounted) setComments(reviewService.getCachedApprovedReviews());
       });
     };
     window.addEventListener('cotu_feedback_updated', handleUpdate);
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
     return () => {
       isMounted = false;
       window.removeEventListener('cotu_feedback_updated', handleUpdate);
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
     };
   }, []);
 
@@ -94,6 +109,16 @@ export const LiveFeedbackFloatingTicker: React.FC<LiveFeedbackFloatingTickerProp
     }, 6000);
     return () => clearInterval(interval);
   }, [comments.length, isDesktopMinimized]);
+
+  const filteredComments = useMemo(() => {
+    if (drawerFilter === 'critique') {
+      return comments.filter((c) => c.rating <= 4);
+    }
+    if (drawerFilter === 'five_star') {
+      return comments.filter((c) => c.rating === 5);
+    }
+    return comments;
+  }, [comments, drawerFilter]);
 
   if (comments.length === 0) return null;
 
@@ -116,47 +141,46 @@ export const LiveFeedbackFloatingTicker: React.FC<LiveFeedbackFloatingTickerProp
     feedbackService.toggleLike(id);
   };
 
-  const handleSubmitComment = (e: React.FormEvent) => {
+  const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!authorName.trim() || !content.trim()) return;
 
     setIsSubmitting(true);
-    feedbackService.addComment({
-      authorName,
-      authorRole,
-      targetArtifactSlug: targetSlug,
-      rating,
-      badge: badgeType,
-      content
-    });
-
     try {
-      confetti({
-        particleCount: 60,
-        spread: 60,
-        origin: { y: 0.7 },
-        colors: ['#D49B45', '#38A17E', '#C25336', '#F5EFE6']
+      await reviewService.submitReview({
+        reviewerName: authorName,
+        reviewerRole: authorRole,
+        targetArtifactSlug: targetSlug,
+        rating,
+        comment: content
       });
+
+      try {
+        confetti({
+          particleCount: 60,
+          spread: 60,
+          origin: { y: 0.7 },
+          colors: ['#D49B45', '#38A17E', '#C25336', '#F5EFE6']
+        });
+      } catch {
+        // ignore
+      }
+
+      setContent('');
+      setDrawerMode('list');
+      setToastMessage(
+        t(
+          'Cảm ơn bạn! Đánh giá đã được gửi và đang chờ kiểm duyệt.',
+          'Thank you! Your review has been submitted for moderation.'
+        )
+      );
     } catch {
-      // ignore
+      setToastMessage(t('Không thể gửi đánh giá lúc này.', 'Could not submit review right now.'));
+    } finally {
+      setIsSubmitting(false);
+      setTimeout(() => setToastMessage(null), 4000);
     }
-
-    setIsSubmitting(false);
-    setContent('');
-    setDrawerMode('list');
-    setToastMessage(t('Cảm ơn bạn! Ý kiến đã xuất bản công khai.', 'Thank you! Published publicly.'));
-    setTimeout(() => setToastMessage(null), 3000);
   };
-
-  const filteredComments = useMemo(() => {
-    if (drawerFilter === 'critique') {
-      return comments.filter((c) => c.rating <= 4);
-    }
-    if (drawerFilter === 'five_star') {
-      return comments.filter((c) => c.rating === 5);
-    }
-    return comments;
-  }, [comments, drawerFilter]);
 
   const roleSuggestions = [
     'Frontend / WebGL Dev',
@@ -462,10 +486,11 @@ export const LiveFeedbackFloatingTicker: React.FC<LiveFeedbackFloatingTickerProp
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#14231B] border border-[#23352C] focus:border-heritage-ochre text-heritage-wood text-xs focus:outline-none"
                     >
                       <option value="all">{t('Toàn bộ bảo tàng WebAR', 'Entire WebAR Museum')}</option>
-                      <option value="guol-communal-house">{t('Nhà Gươl', 'Gươl House')}</option>
-                      <option value="ktu-traditional-drum">{t('Trống K’tu', 'K’tu Drum')}</option>
-                      <option value="tkoor-sacred-pillar">{t('Cây Nêu T’koor', 'T’koor Pillar')}</option>
-                      <option value="bahieng-woven-basket">{t('Gùi Ba-hieng', 'Ba-hieng Basket')}</option>
+                      {artifacts.map((art) => (
+                        <option key={art.id} value={art.slug}>
+                          {t(art.name.vi, art.name.en)}
+                        </option>
+                      ))}
                     </select>
                   </div>
 

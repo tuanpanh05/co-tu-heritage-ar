@@ -1,5 +1,4 @@
-// Dịch vụ Nhạc Nền Chủ Đạo (Cơ Tu Heritage & Hòa Tấu Rừng Xanh)
-// Mặc định BẬT (Auto-ON) ngay khi vào trang web
+import { contentService } from './contentService';
 
 type Listener = (isEnabled: boolean, isActuallyPlaying: boolean, trackIndex: number) => void;
 
@@ -10,30 +9,40 @@ export interface BgTrack {
   src: string;
 }
 
-export const BG_MUSIC_TRACKS: BgTrack[] = [
+const DEFAULT_BOOTSTRAP_TRACKS: BgTrack[] = [
   {
     id: 'main-bg-music',
-    titleVi: 'Nhạc nền chủ đạo — Cơ Tu Heritage',
-    titleEn: 'Main Background Theme — Cơ Tu Heritage',
+    titleVi: 'Nhạc nền chủ đạo',
+    titleEn: 'Main Background Theme',
     src: '/audio/bg-music.mp3'
-  },
-  {
-    id: 'forest-trees',
-    titleVi: 'Giai điệu Rừng Xanh (Sáo & Guitar Mộc)',
-    titleEn: 'Woodland Flute & Acoustic Guitar',
-    src: '/audio/bg-forest.mp3'
-  },
-  {
-    id: 'windswept-flute',
-    titleVi: 'Tiếng Sáo Đại Ngàn (Windswept Flute)',
-    titleEn: 'Windswept Highland Flute',
-    src: '/audio/bg-flute.mp3'
   }
 ];
 
+function parseTracksFromContent(raw?: string | null): BgTrack[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (t) => t && typeof t.src === 'string' && typeof t.titleVi === 'string'
+      );
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return [];
+}
+
+function loadInitialTracks(): BgTrack[] {
+  const cached = contentService.getCachedByKey('bg_music_tracks');
+  const parsed = parseTracksFromContent(cached?.content_vi);
+  return parsed.length > 0 ? parsed : [...DEFAULT_BOOTSTRAP_TRACKS];
+}
+
+export const BG_MUSIC_TRACKS: BgTrack[] = loadInitialTracks();
+
 class ForestSoundService {
   private audio: HTMLAudioElement | null = null;
-  // Mặc định luôn là BẬT (true) khi mở web
   private isEnabled: boolean = true;
   private isActuallyPlaying: boolean = false;
   private currentTrackIndex: number = 0;
@@ -44,12 +53,38 @@ class ForestSoundService {
     if (typeof window !== 'undefined') {
       this.setupAudio();
       this.initAutoPlay();
+      this.syncTracksFromSupabase();
+    }
+  }
+
+  private async syncTracksFromSupabase(): Promise<void> {
+    try {
+      const record = await contentService.getByKey('bg_music_tracks');
+      const parsed = parseTracksFromContent(record?.content_vi);
+      if (parsed.length > 0) {
+        const previousSrc = BG_MUSIC_TRACKS[this.currentTrackIndex]?.src;
+        BG_MUSIC_TRACKS.splice(0, BG_MUSIC_TRACKS.length, ...parsed);
+        if (this.currentTrackIndex >= BG_MUSIC_TRACKS.length) {
+          this.currentTrackIndex = 0;
+        }
+        const nextSrc = BG_MUSIC_TRACKS[this.currentTrackIndex]?.src;
+        if (this.audio && nextSrc && previousSrc !== nextSrc) {
+          this.audio.src = nextSrc;
+          this.audio.load();
+          if (this.isEnabled) {
+            this.tryPlay();
+          }
+        }
+        this.notify();
+      }
+    } catch {
+      // ignore
     }
   }
 
   private setupAudio(): void {
     if (this.audio) return;
-    const track = BG_MUSIC_TRACKS[this.currentTrackIndex];
+    const track = BG_MUSIC_TRACKS[this.currentTrackIndex] || DEFAULT_BOOTSTRAP_TRACKS[0];
     this.audio = new Audio(track.src);
     this.audio.loop = true;
     this.audio.volume = 0.48;
@@ -71,7 +106,6 @@ class ForestSoundService {
       this.notify();
     });
 
-    // Ngay khi file tải đủ dữ liệu đầu tiên, nếu đang ở chế độ Bật thì phát luôn
     this.audio.addEventListener('canplay', () => {
       if (this.isEnabled && this.audio && this.audio.paused) {
         this.tryPlay();
@@ -90,7 +124,6 @@ class ForestSoundService {
           this.removeUnlockListeners();
         })
         .catch(() => {
-          // Trình duyệt yêu cầu tương tác đầu tiên sau khi F5
           this.isActuallyPlaying = false;
           this.notify();
         });
@@ -98,13 +131,10 @@ class ForestSoundService {
   }
 
   private initAutoPlay(): void {
-    // 1. Thử phát ngay lập tức khi khởi tạo
     this.tryPlay();
     setTimeout(() => this.tryPlay(), 250);
     setTimeout(() => this.tryPlay(), 800);
 
-    // 2. Bắt mọi thao tác đầu tiên trên trang để mở khóa âm thanh tức thì
-    // (Bỏ qua nếu người dùng đang bấm trực tiếp vào nút Tắt nhạc để tránh xung đột)
     this.unlockBound = (e: Event) => {
       if (!this.isEnabled) {
         this.removeUnlockListeners();
@@ -152,8 +182,6 @@ class ForestSoundService {
 
   public toggle(): boolean {
     this.setupAudio();
-    // Nếu đang ở trạng thái Bật nhưng trình duyệt chưa kịp phát (audio.paused),
-    // bấm vào nút sẽ phát nhạc ngay thay vì tắt!
     if (this.isEnabled && this.audio && this.audio.paused) {
       this.tryPlay();
       return true;
@@ -171,6 +199,7 @@ class ForestSoundService {
   }
 
   public nextTrack(): void {
+    if (BG_MUSIC_TRACKS.length === 0) return;
     this.currentTrackIndex = (this.currentTrackIndex + 1) % BG_MUSIC_TRACKS.length;
     this.isEnabled = true;
     this.setupAudio();

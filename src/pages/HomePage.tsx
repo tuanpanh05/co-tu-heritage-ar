@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { artifactService } from '../services/artifactService';
 import { contentService, WebsiteContentRecord } from '../services/contentService';
+import { storageService } from '../services/storageService';
 import { Artifact } from '../types';
 import { ArtifactCard } from '../components/artifact/ArtifactCard';
 import { InteractiveVillageMap } from '../components/home/InteractiveVillageMap';
@@ -23,8 +24,10 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { speechService } from '../services/speechService';
 
 export const HomePage: React.FC = () => {
-  const [allArtifacts, setAllArtifacts] = useState<Artifact[]>(artifactService.getAll());
-  const [contentMap, setContentMap] = useState<Record<string, WebsiteContentRecord>>({});
+  const [allArtifacts, setAllArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [contentMap, setContentMap] = useState<Record<string, WebsiteContentRecord>>(() =>
+    contentService.getCachedAll()
+  );
   const [, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,10 +60,22 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const handleContentsUpdate = () => {
+      setContentMap({ ...contentService.getCachedAll() });
+    };
+    const handleArtifactsUpdate = () => {
+      setAllArtifacts([...artifactService.getAll()]);
+    };
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    return () => {
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    };
   }, []);
 
   const activeHeroArtifact =
-    showcaseModels.find((a) => a.slug === activeHeroSlug) || showcaseModels[0] || allArtifacts[0];
+    showcaseModels.find((a) => a.slug === activeHeroSlug) || showcaseModels[0] || allArtifacts[0] || null;
 
   const handlePlayBriefAudio = (textVi: string, textEn: string) => {
     speechService.speak(lang === 'en' ? textEn : textVi, lang);
@@ -69,20 +84,79 @@ export const HomePage: React.FC = () => {
   const heroContent = contentMap.home_hero;
   const collectionContent = contentMap.home_collection_intro;
   const lexiconContent = contentMap.home_lexicon_intro;
+  const contactContent = contentMap.contact_info;
+
+  const customHeroImage =
+    heroContent?.image_path && heroContent.image_path !== '/images/hero-highlands-bg.jpg'
+      ? storageService.resolveAssetUrl(heroContent.image_path, 'website-assets')
+      : '';
+  const heroBgSrc =
+    customHeroImage ||
+    activeHeroArtifact?.thumbnail ||
+    storageService.resolveAssetUrl(heroContent?.image_path, 'website-assets') ||
+    '';
+
+  const heroHeadlineText = t(heroContent?.title_vi || '', heroContent?.title_en || '');
+
+  const renderHeroHeadline = (headline: string) => {
+    if (!headline) return null;
+    const highlights = ['Văn Hóa Cơ Tu', 'Cơ Tu Heritage', 'Co Tu Heritage'];
+    const matchedHighlight = highlights.find((h) => headline.includes(h));
+    if (!matchedHighlight) {
+      return headline;
+    }
+    const idx = headline.indexOf(matchedHighlight);
+    const before = headline.slice(0, idx);
+    const after = headline.slice(idx + matchedHighlight.length);
+    return (
+      <>
+        {before}
+        <span className="text-transparent bg-clip-text bg-gradient-to-r from-heritage-ochre via-[#F0C070] to-heritage-terracotta">
+          {matchedHighlight}
+        </span>
+        {after.trim() ? (
+          <>
+            {' '}
+            <span className="block sm:inline text-2xl sm:text-4xl lg:text-[42px] font-normal text-heritage-woodLight font-serif">
+              {after.trim()}
+            </span>
+          </>
+        ) : null}
+      </>
+    );
+  };
+
+  const spotlightVocabulary = React.useMemo(() => {
+    return allArtifacts
+      .filter((a) => a.vocabulary && a.vocabulary.length > 0)
+      .slice(0, 4)
+      .map((a) => {
+        const v = a.vocabulary[0];
+        return {
+          term: v.term,
+          ipa: v.ipa || '',
+          vi: v.vietnameseMeaning,
+          note: v.exampleSentence?.en || v.englishDefinition || a.brief.en,
+          slug: a.slug
+        };
+      });
+  }, [allArtifacts]);
 
   return (
     <div className="space-y-20 sm:space-y-32 pb-20">
       
-      {/* 1. HERO SECTION: Trầm Hùng Đại Ngàn Tây Giang & Sân Khấu 3D Trực Tiếp */}
+      {/* 1. HERO SECTION */}
       <section className="relative pt-6 sm:pt-12 pb-10 overflow-hidden">
         {/* Dynamic Authentic Highland Ambient Background Layer */}
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-          <img
-            key={activeHeroArtifact.slug}
-            src={activeHeroArtifact.thumbnail || heroContent?.image_path || '/images/hero-highlands-bg.jpg'}
-            alt={t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en)}
-            className="w-full h-full object-cover object-center filter blur-sm scale-105 opacity-25 transition-all duration-700 ease-out"
-          />
+          {heroBgSrc && (
+            <img
+              key={heroBgSrc}
+              src={heroBgSrc}
+              alt={activeHeroArtifact ? t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en) : 'Hero'}
+              className="w-full h-full object-cover object-center filter blur-sm scale-105 opacity-25 transition-all duration-700 ease-out"
+            />
+          )}
           <div className="absolute inset-0 bg-gradient-to-b from-[#0A120E]/60 via-[#0A120E]/85 to-[#0A120E]" />
         </div>
 
@@ -106,35 +180,26 @@ export const HomePage: React.FC = () => {
             <div className="lg:col-span-6 space-y-7">
               
               {/* Prestigious Heritage Kicker */}
-              <div className="inline-flex items-center space-x-2.5 px-3.5 py-1.5 rounded-lg bg-[#14221A] border border-heritage-ochre/30 shadow-sm text-heritage-ochre text-xs font-mono uppercase tracking-wider">
-                <Mountain className="w-3.5 h-3.5 text-heritage-ochre" />
-                <span>
-                  {t(
-                    'Không gian Bảo tàng Số · Tây Giang, Quảng Nam',
-                    'Digital Living Museum · Tây Giang Highlands'
-                  )}
-                </span>
-              </div>
+              {contactContent?.title_en && (
+                <div className="inline-flex items-center space-x-2.5 px-3.5 py-1.5 rounded-lg bg-[#14221A] border border-heritage-ochre/30 shadow-sm text-heritage-ochre text-xs font-mono uppercase tracking-wider">
+                  <Mountain className="w-3.5 h-3.5 text-heritage-ochre" />
+                  <span>
+                    {t(
+                      `Không gian Bảo tàng Số · ${contactContent.title_en}`,
+                      `Digital Living Museum · ${contactContent.title_en}`
+                    )}
+                  </span>
+                </div>
+              )}
 
               {/* Main Headline with Gravitas & Cultural Presence */}
-              <h1 className="text-3xl sm:text-5xl lg:text-[52px] font-serif font-bold text-heritage-wood leading-[1.18] tracking-tight">
-                {t('Chạm Vào Hồn Gỗ & Nhịp Rừng ', 'Touch the Forest Spirit of ')}{' '}
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-heritage-ochre via-[#F0C070] to-heritage-terracotta">
-                  {t('Văn Hóa Cơ Tu', 'Cơ Tu Heritage')}
-                </span>{' '}
-                <span className="block sm:inline text-2xl sm:text-4xl lg:text-[42px] font-normal text-heritage-woodLight font-serif">
-                  {t('Trong Không Gian 3D & WebAR', 'in Interactive 3D & WebAR')}
-                </span>
+              <h1 className="text-3xl sm:text-5xl lg:text-[52px] font-serif font-bold text-heritage-wood leading-[1.18] tracking-tight min-h-[2.4em]">
+                {renderHeroHeadline(heroHeadlineText)}
               </h1>
 
               {/* Poetic & Academic Context */}
               <p className="text-base sm:text-lg text-heritage-woodLight/90 font-normal leading-relaxed max-w-xl">
-                {heroContent
-                  ? t(heroContent.content_vi || '', heroContent.content_en || '')
-                  : t(
-                      'Bước vào buôn làng giữa sương mây Trường Sơn: xoay ngắm từng thớ gỗ chạm khắc trên mái Nhà Gươl, cảm nhận nhịp trống da trâu K’tu trầm hùng và khám phá câu chuyện bản sắc bằng học liệu song ngữ Việt – Anh.',
-                      'Step into an ancient mountain village amid Trường Sơn mists: examine hand-chiseled timber carvings of the sacred Gươl roof, feel the resonance of the K’tu drum, and explore highland ethnography in English and Vietnamese.'
-                    )}
+                {t(heroContent?.content_vi || '', heroContent?.content_en || '')}
               </p>
 
               {/* Primary Call-to-Actions */}
@@ -212,94 +277,106 @@ export const HomePage: React.FC = () => {
                       </span>
                     </div>
 
-                    <button
-                      onClick={() =>
-                        handlePlayBriefAudio(
-                          `${activeHeroArtifact.name.vi}. ${activeHeroArtifact.brief.vi}`,
-                          `${activeHeroArtifact.name.en}. ${activeHeroArtifact.brief.en}`
-                        )
-                      }
-                      className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-lg bg-heritage-ochre/15 hover:bg-heritage-ochre/25 border border-heritage-ochre/40 text-heritage-ochre text-xs font-semibold transition-colors"
-                      title={t('Nghe giới thiệu nhanh', 'Listen to quick intro')}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>{t('Nghe kể', 'Listen')}</span>
-                    </button>
+                    {activeHeroArtifact && (
+                      <button
+                        onClick={() =>
+                          handlePlayBriefAudio(
+                            `${activeHeroArtifact.name.vi}. ${activeHeroArtifact.brief.vi}`,
+                            `${activeHeroArtifact.name.en}. ${activeHeroArtifact.brief.en}`
+                          )
+                        }
+                        className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-lg bg-heritage-ochre/15 hover:bg-heritage-ochre/25 border border-heritage-ochre/40 text-heritage-ochre text-xs font-semibold transition-colors"
+                        title={t('Nghe giới thiệu nhanh', 'Listen to quick intro')}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>{t('Nghe kể', 'Listen')}</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Live 3D Model Viewer */}
                   <div className="relative w-full aspect-[16/11] rounded-xl overflow-hidden bg-gradient-to-b from-[#142B20]/90 to-[#08120D] border border-[#25392F]">
-                    <model-viewer
-                      className="hero-viewer"
-                      src={activeHeroArtifact.model3D}
-                      poster={activeHeroArtifact.thumbnail}
-                      alt={t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en)}
-                      camera-controls
-                      auto-rotate
-                      shadow-intensity="1.2"
-                      exposure="1.0"
-                      touch-action="pan-y"
-                      min-camera-orbit="auto auto 15%"
-                      max-camera-orbit="auto auto 350%"
-                      min-field-of-view="12deg"
-                      max-field-of-view="80deg"
-                    />
+                    {activeHeroArtifact ? (
+                      <>
+                        <model-viewer
+                          className="hero-viewer"
+                          src={activeHeroArtifact.model3D}
+                          poster={activeHeroArtifact.thumbnail}
+                          alt={t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en)}
+                          camera-controls
+                          auto-rotate
+                          shadow-intensity="1.2"
+                          exposure="1.0"
+                          touch-action="pan-y"
+                          min-camera-orbit="auto auto 15%"
+                          max-camera-orbit="auto auto 350%"
+                          min-field-of-view="12deg"
+                          max-field-of-view="80deg"
+                        />
 
-                    {/* Gradient Overlay at Bottom of 3D Stage */}
-                    <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#060B08] to-transparent pointer-events-none" />
+                        {/* Gradient Overlay at Bottom of 3D Stage */}
+                        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#060B08] to-transparent pointer-events-none" />
 
-                    {/* Artifact Info Overlay */}
-                    <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between pointer-events-none">
-                      <div>
-                        <span className="text-[11px] uppercase tracking-widest text-heritage-ochre font-mono font-semibold block">
-                          {t(
-                            activeHeroArtifact.categoryName.vi,
-                            activeHeroArtifact.categoryName.en
-                          )}
-                        </span>
-                        <h3 className="text-lg sm:text-xl font-serif font-bold text-heritage-wood leading-tight drop-shadow-md">
-                          {t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en)}
-                        </h3>
-                        <p className="text-xs text-heritage-woodLight/80 italic font-serif">
-                          {t(activeHeroArtifact.name.en, activeHeroArtifact.name.vi)}
-                        </p>
+                        {/* Artifact Info Overlay */}
+                        <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between pointer-events-none">
+                          <div>
+                            <span className="text-[11px] uppercase tracking-widest text-heritage-ochre font-mono font-semibold block">
+                              {t(
+                                activeHeroArtifact.categoryName.vi,
+                                activeHeroArtifact.categoryName.en
+                              )}
+                            </span>
+                            <h3 className="text-lg sm:text-xl font-serif font-bold text-heritage-wood leading-tight drop-shadow-md">
+                              {t(activeHeroArtifact.name.vi, activeHeroArtifact.name.en)}
+                            </h3>
+                            <p className="text-xs text-heritage-woodLight/80 italic font-serif">
+                              {t(activeHeroArtifact.name.en, activeHeroArtifact.name.vi)}
+                            </p>
+                          </div>
+
+                          <Link
+                            to={`/artifacts/${activeHeroArtifact.slug}`}
+                            className="pointer-events-auto px-4 py-2 rounded-lg bg-heritage-ochre hover:bg-heritage-ochreLight text-slate-950 text-xs font-bold transition-all flex items-center space-x-1.5 shadow-lg"
+                          >
+                            <span>{t('Mở chi tiết & AR', 'Open Detail & AR')}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Link>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs font-mono text-heritage-woodMuted">
+                        {t('Đang nạp mô hình 3D từ Supabase...', 'Loading 3D artifacts from Supabase...')}
                       </div>
-
-                      <Link
-                        to={`/artifacts/${activeHeroArtifact.slug}`}
-                        className="pointer-events-auto px-4 py-2 rounded-lg bg-heritage-ochre hover:bg-heritage-ochreLight text-slate-950 text-xs font-bold transition-all flex items-center space-x-1.5 shadow-lg"
-                      >
-                        <span>{t('Mở chi tiết & AR', 'Open Detail & AR')}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </Link>
-                    </div>
+                    )}
                   </div>
 
                   {/* Model Switcher: Elegant Archeological Selector */}
-                  <div className="mt-3.5 flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1">
-                    <span className="text-[11px] font-mono text-heritage-woodMuted shrink-0">
-                      {t('Mô hình 3D thực tế:', 'Authentic 3D Models:')}
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {showcaseModels.map((item) => {
-                        const isSelected = item.slug === activeHeroArtifact.slug;
-                        return (
-                          <button
-                            key={item.id}
-                            onClick={() => setActiveHeroSlug(item.slug)}
-                            className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap flex items-center space-x-1.5 ${
-                              isSelected
-                                ? 'bg-heritage-forest text-heritage-ochre border border-heritage-ochre/50 shadow-sm font-semibold'
-                                : 'bg-[#0E1813] text-heritage-woodMuted hover:text-heritage-wood hover:bg-[#14221A] border border-[#23352C]'
-                            }`}
-                          >
-                            <Rotate3d className="w-3.5 h-3.5 shrink-0" />
-                            <span>{t(item.name.vi, item.name.en)}</span>
-                          </button>
-                        );
-                      })}
+                  {showcaseModels.length > 0 && activeHeroArtifact && (
+                    <div className="mt-3.5 flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1">
+                      <span className="text-[11px] font-mono text-heritage-woodMuted shrink-0">
+                        {t('Mô hình 3D thực tế:', 'Authentic 3D Models:')}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {showcaseModels.map((item) => {
+                          const isSelected = item.slug === activeHeroArtifact.slug;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => setActiveHeroSlug(item.slug)}
+                              className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap flex items-center space-x-1.5 ${
+                                isSelected
+                                  ? 'bg-heritage-forest text-heritage-ochre border border-heritage-ochre/50 shadow-sm font-semibold'
+                                  : 'bg-[#0E1813] text-heritage-woodMuted hover:text-heritage-wood hover:bg-[#14221A] border border-[#23352C]'
+                              }`}
+                            >
+                              <Rotate3d className="w-3.5 h-3.5 shrink-0" />
+                              <span>{t(item.name.vi, item.name.en)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                 </div>
               </div>
@@ -333,17 +410,10 @@ export const HomePage: React.FC = () => {
               <span>{t('Di sản vật thể tiêu biểu', 'Master Tangible Heritage')}</span>
             </div>
             <h2 className="text-2xl sm:text-4xl font-serif font-bold text-heritage-wood">
-              {collectionContent
-                ? t(collectionContent.title_vi || '', collectionContent.title_en || '')
-                : t('Bộ Sưu Tập Di Sản Văn Hóa Cơ Tu Tây Giang', 'Cơ Tu Cultural Heritage 3D Collection')}
+              {t(collectionContent?.title_vi || '', collectionContent?.title_en || '')}
             </h2>
             <p className="text-xs sm:text-sm text-heritage-woodLight/80 max-w-2xl leading-relaxed">
-              {collectionContent
-                ? t(collectionContent.content_vi || '', collectionContent.content_en || '')
-                : t(
-                    'Từ mái Nhà Gươl sừng sững, nhịp Trống K’tu, Gùi Ba-hieng, Chiêng đồng đến Trang phục thổ cẩm nam nữ và Tượng điêu khắc Tê tê — mỗi hiện vật là một chứng tích sống động với mô hình 3D thực tế.',
-                    'From the soaring Gươl roof, resonant K’tu drum, Ba-hieng basket, and bronze gongs to traditional male & female brocade attire and chiseled pangolin sculptures—each artifact is digitized with authentic 3D photogrammetry models.'
-                  )}
+              {t(collectionContent?.content_vi || '', collectionContent?.content_en || '')}
             </p>
           </div>
 
@@ -381,21 +451,11 @@ export const HomePage: React.FC = () => {
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-heritage-wood leading-snug">
-                {lexiconContent
-                  ? t(lexiconContent.title_vi || '', lexiconContent.title_en || '')
-                  : t(
-                      'Kể Chuyện Bản Làng Cơ Tu Với Bạn Bè Quốc Tế',
-                      'Share Cơ Tu Village Stories with the World'
-                    )}
+                {t(lexiconContent?.title_vi || '', lexiconContent?.title_en || '')}
               </h2>
 
               <p className="text-xs sm:text-sm text-heritage-woodLight/85 leading-relaxed">
-                {lexiconContent
-                  ? t(lexiconContent.content_vi || '', lexiconContent.content_en || '')
-                  : t(
-                      'Chạm vào từng thuật ngữ để nghe phát âm tiếng Anh chuẩn mực và khám phá cách chuyển tải những nét đẹp nguyên bản của Tây Giang sang ngôn ngữ học thuật quốc tế.',
-                      'Tap any cultural term to listen to authentic pronunciation and learn how highland indigenous heritage is described in international academic contexts.'
-                    )}
+                {t(lexiconContent?.content_vi || '', lexiconContent?.content_en || '')}
               </p>
 
               <div className="pt-2 flex flex-wrap gap-3">
@@ -419,36 +479,7 @@ export const HomePage: React.FC = () => {
 
             {/* Right: Interactive Vocabulary Cards Grid */}
             <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[
-                {
-                  term: 'Communal House',
-                  ipa: '/kəˈmjuː.nəl haʊs/',
-                  vi: 'Nhà Gươl sinh hoạt cộng đồng',
-                  note: 'The Gươl communal house is the sacred heart of every Cơ Tu village.',
-                  slug: 'guol-communal-house'
-                },
-                {
-                  term: 'Bas-relief Carving',
-                  ipa: '/ˈbæ.rɪˌliːf ˈkɑː.vɪŋ/',
-                  vi: 'Chạm khắc phù điêu gỗ',
-                  note: 'Intricate bas-relief carvings depict forest birds and traditional dances.',
-                  slug: 'guol-communal-house'
-                },
-                {
-                  term: 'Hollowed Log Drum',
-                  ipa: '/ˈhɒl.əʊd lɒɡ drʌm/',
-                  vi: 'Trống K’tu đục từ thân gỗ nguyên khối',
-                  note: 'Resonant drumbeats echo across the mountain valley during festivals.',
-                  slug: 'ktu-traditional-drum'
-                },
-                {
-                  term: 'Rattan Weaving',
-                  ipa: '/ræˈtæn ˈwiː.vɪŋ/',
-                  vi: 'Nghệ thuật đan lát mây tre',
-                  note: 'Master artisans weave durable Ba-hieng baskets from wild forest rattan.',
-                  slug: 'bahieng-woven-basket'
-                }
-              ].map((voc, idx) => (
+              {spotlightVocabulary.map((voc, idx) => (
                 <div
                   key={idx}
                   onClick={() => speechService.speak(voc.term, 'en')}

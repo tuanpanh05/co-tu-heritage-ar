@@ -70,12 +70,12 @@ export const ArtifactCard: React.FC<ArtifactCardProps> = ({ artifact, featured =
         </div>
 
         {/* Bottom Bar: Clean single interactive cue */}
-        <div className="pt-3 border-t border-[#23352C] flex items-center justify-between text-xs font-semibold text-heritage-ochre group-hover:text-heritage-ochreLight transition-colors">
-          <span className="text-[11px] text-heritage-woodMuted font-mono">
-            Tây Giang · Quảng Nam
+        <div className="pt-3 border-t border-[#23352C] flex items-center justify-between text-xs font-semibold text-heritage-ochre group-hover:text-heritage-ochreLight transition-colors gap-2">
+          <span className="text-[11px] text-heritage-woodMuted font-mono truncate">
+            {t(artifact.origin?.vi || '', artifact.origin?.en || '')}
           </span>
 
-          <span className="inline-flex items-center space-x-1.5">
+          <span className="inline-flex items-center space-x-1.5 shrink-0">
             <span>{t('Chiêm ngưỡng 3D', 'View in 3D')}</span>
             <ArrowRight className="w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform" />
           </span>

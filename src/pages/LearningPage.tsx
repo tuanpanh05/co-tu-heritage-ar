@@ -1,17 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { artifactService } from '../services/artifactService';
+import { artifactService, getArtifactSlugAliases } from '../services/artifactService';
+import { Artifact, QuizQuestion } from '../types';
 import { speechService } from '../services/speechService';
 import { analyticsService } from '../services/analyticsService';
+import { contentService, WebsiteContentRecord } from '../services/contentService';
+import {
+  learningService,
+  ExtendedVocabularyItem,
+  VocabularyThemeId,
+  VocabularyThemeMeta
+} from '../services/learningService';
 import { FlashcardViewer } from '../components/learning/FlashcardViewer';
 import { VocabularyQuiz } from '../components/learning/VocabularyQuiz';
-import { QUIZ_QUESTIONS } from '../data/quizData';
-import {
-  VOCABULARY_BANK,
-  VOCABULARY_THEMES,
-  ExtendedVocabularyItem,
-  VocabularyThemeId
-} from '../data/vocabularyBankData';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
   Sparkles,
@@ -34,12 +35,60 @@ export const LearningPage: React.FC = () => {
   const [showFlashcardDeck, setShowFlashcardDeck] = useState<boolean>(true);
   const [showFunQuiz, setShowFunQuiz] = useState<boolean>(false);
 
-  const artifacts = useMemo(() => artifactService.getAll(), []);
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => artifactService.getAll());
+  const [themes, setThemes] = useState<VocabularyThemeMeta[]>(() =>
+    learningService.getCachedThemes()
+  );
+  const [vocabBank, setVocabBank] = useState<ExtendedVocabularyItem[]>(() =>
+    learningService.getCachedVocabularyBank()
+  );
+  const [quizzes, setQuizzes] = useState<QuizQuestion[]>(() => learningService.getCachedQuizzes());
+  const [pageIntro, setPageIntro] = useState<WebsiteContentRecord | null>(() =>
+    contentService.getCachedByKey('learning_page_intro')
+  );
 
-  // Gộp kho từ vựng mở rộng (64 từ) + từ vựng gốc từ 5 hiện vật (14 từ)
+  useEffect(() => {
+    let mounted = true;
+
+    Promise.all([
+      artifactService.fetchAll(),
+      learningService.fetchThemes(),
+      learningService.fetchQuizzes(),
+      contentService.getByKey('learning_page_intro')
+    ])
+      .then(async ([fetchedArts, fetchedThemes, fetchedQuizzes, fetchedIntro]) => {
+        if (!mounted) return;
+        if (fetchedArts && fetchedArts.length > 0) setArtifacts(fetchedArts);
+        if (fetchedThemes.length > 0) setThemes(fetchedThemes);
+        if (fetchedQuizzes.length > 0) setQuizzes(fetchedQuizzes);
+        if (fetchedIntro) setPageIntro(fetchedIntro);
+
+        const fetchedVocab = await learningService.fetchVocabularyBank(fetchedThemes);
+        if (mounted && fetchedVocab.length > 0) {
+          setVocabBank(fetchedVocab);
+        }
+      })
+      .catch(() => {});
+
+    const handleArtifactsUpdate = () => {
+      if (mounted) setArtifacts([...artifactService.getAll()]);
+    };
+    const handleContentsUpdate = () => {
+      if (mounted) setPageIntro(contentService.getCachedByKey('learning_page_intro'));
+    };
+    window.addEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+    window.addEventListener('cotu_contents_updated', handleContentsUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('cotu_artifacts_updated', handleArtifactsUpdate);
+      window.removeEventListener('cotu_contents_updated', handleContentsUpdate);
+    };
+  }, []);
+
+  // Gộp từ vựng trực tiếp từ hiện vật Supabase + kho từ vựng từ Supabase
   const fullVocabularyList = useMemo<ExtendedVocabularyItem[]>(() => {
-    const merged: ExtendedVocabularyItem[] = [...VOCABULARY_BANK];
-    const seenTerms = new Set(merged.map((item) => item.term.toLowerCase().trim()));
+    const merged: ExtendedVocabularyItem[] = [];
+    const seenTerms = new Set<string>();
 
     artifacts.forEach((artifact) => {
       let themeId: VocabularyThemeId = 'architecture';
@@ -47,7 +96,7 @@ export const LearningPage: React.FC = () => {
       else if (artifact.category === 'weaving_craft') themeId = 'weaving_brocade';
       else if (artifact.category === 'spiritual_sculpture') themeId = 'ritual_spirit';
 
-      const themeMeta = VOCABULARY_THEMES.find((th) => th.id === themeId) || VOCABULARY_THEMES[0];
+      const themeMeta = themes.find((th) => th.id === themeId) || themes[0];
 
       artifact.vocabulary.forEach((v) => {
         const normalized = v.term.toLowerCase().trim();
@@ -56,7 +105,7 @@ export const LearningPage: React.FC = () => {
           merged.push({
             ...v,
             themeId,
-            themeName: themeMeta.name,
+            themeName: themeMeta?.name || { vi: artifact.categoryName.vi, en: artifact.categoryName.en },
             relatedArtifactSlug: artifact.slug,
             relatedArtifactName: artifact.name
           });
@@ -64,8 +113,26 @@ export const LearningPage: React.FC = () => {
       });
     });
 
+    vocabBank.forEach((item) => {
+      const normalized = item.term.toLowerCase().trim();
+      if (seenTerms.has(normalized)) return;
+      seenTerms.add(normalized);
+
+      const aliases = getArtifactSlugAliases(item.relatedArtifactSlug);
+      const matchedArtifact = artifacts.find((a) => aliases.includes(a.slug));
+      merged.push(
+        matchedArtifact
+          ? {
+              ...item,
+              relatedArtifactSlug: matchedArtifact.slug,
+              relatedArtifactName: matchedArtifact.name
+            }
+          : item
+      );
+    });
+
     return merged;
-  }, [artifacts]);
+  }, [artifacts, themes, vocabBank]);
 
   // Lọc từ vựng theo chủ đề & ô tìm kiếm
   const filteredWords = useMemo(() => {
@@ -119,16 +186,10 @@ export const LearningPage: React.FC = () => {
               </span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-serif font-semibold text-white leading-tight">
-              {t(
-                'Kho Từ Vựng & Thuật Ngữ Di Sản Cơ Tu',
-                'Cơ Tu Heritage Vocabulary & Lexicon Library'
-              )}
+              {t(pageIntro?.title_vi || '', pageIntro?.title_en || '')}
             </h1>
             <p className="text-xs sm:text-sm text-heritage-wood/85 leading-relaxed">
-              {t(
-                `Khám phá trọn bộ ${fullVocabularyList.length} thuật ngữ tiếng Anh chuyên sâu về kiến trúc Nhà Gươl, nhạc cụ núi rừng, nghề đan lát, thổ cẩm, ẩm thực đại ngàn và mẫu câu thuyết minh du lịch.`,
-                `Explore all ${fullVocabularyList.length} curated English terms covering Gươl architecture, mountain instruments, rattan basketry, brocade weaving, forest cuisine, and tour guiding.`
-              )}
+              {t(pageIntro?.content_vi || '', pageIntro?.content_en || '')}
             </p>
           </div>
 
@@ -147,7 +208,7 @@ export const LearningPage: React.FC = () => {
                   {t('Chủ đề', 'Themes')}
                 </span>
                 <strong className="text-heritage-ochre text-base sm:text-lg font-bold">
-                  {VOCABULARY_THEMES.length}
+                  {themes.length}
                 </strong>
               </div>
               <div className="px-3.5 py-2.5 rounded-2xl bg-[#0D1813]/80 border border-heritage-ochre/20 text-heritage-wood text-center">
@@ -155,7 +216,7 @@ export const LearningPage: React.FC = () => {
                   {t('Câu hỏi Quiz', 'Quiz Qs')}
                 </span>
                 <strong className="text-heritage-ochre text-base sm:text-lg font-bold">
-                  {QUIZ_QUESTIONS.length}
+                  {quizzes.length}
                 </strong>
               </div>
             </div>
@@ -213,7 +274,7 @@ export const LearningPage: React.FC = () => {
               <span>
                 {showFunQuiz
                   ? t('Đóng bài tập vui', 'Hide Fun Quiz')
-                  : t('Có, mở Quiz vui vẻ (20 câu)!', 'Yes, open Fun Quiz (20 Qs)!')}
+                  : t(`Có, mở Quiz vui vẻ (${quizzes.length} câu)!`, `Yes, open Fun Quiz (${quizzes.length} Qs)!`)}
               </span>
             </button>
           </div>
@@ -235,7 +296,7 @@ export const LearningPage: React.FC = () => {
                 <span>{t('Thu gọn', 'Close')}</span>
               </button>
             </div>
-            <VocabularyQuiz questions={QUIZ_QUESTIONS} />
+            <VocabularyQuiz questions={quizzes} />
           </div>
         )}
       </div>
@@ -304,7 +365,7 @@ export const LearningPage: React.FC = () => {
             </span>
           </button>
 
-          {VOCABULARY_THEMES.map((theme) => {
+          {themes.map((theme) => {
             const count = fullVocabularyList.filter((w) => w.themeId === theme.id).length;
             const isActive = selectedTheme === theme.id;
             return (
